@@ -155,19 +155,44 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
 
     PLACEHOLDER = ".agentile/sprints/active/YYYY-XX-XX-sprint-0-bootstrap"
 
+    def _assert_rename_skipped(self, r: subprocess.CompletedProcess) -> None:
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("leaving the Sprint 0 placeholder in place", r.stdout)
+        self.assertTrue((self.proj / self.PLACEHOLDER / "SPRINT.md").is_file())
+        changed = set(_git(self.proj, "show", "--name-only", "--format=", "HEAD",
+                           env=self.env).split())
+        self.assertFalse([p for p in changed if "sprint-0-bootstrap" in p], changed)
+
     def test_a_note_inside_the_sprint_placeholder_is_not_committed(self) -> None:
-        # The rename moves the whole directory on disk; only the tracked
-        # files it renames belong in the commit, not a note the adopter kept
-        # beside SPRINT.md.
+        # A rename would move the adopter's note with the directory; bootstrap
+        # leaves a placeholder that holds anything of theirs alone.
         (self.proj / self.PLACEHOLDER / "my-notes.md").write_text("private\n")
         r = self._run_bootstrap()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        committed = self._committed()
-        self.assertFalse([p for p in committed if p.endswith("my-notes.md")],
-                         "a note inside the Sprint 0 placeholder was committed")
-        self.assertFalse([p for p in self._staged() if p.endswith("my-notes.md")])
-        self.assertTrue(any(p.endswith("-sprint-0-bootstrap/SPRINT.md") and
-                            "YYYY-XX-XX" not in p for p in committed))
+        self._assert_rename_skipped(r)
+        self.assertTrue((self.proj / self.PLACEHOLDER / "my-notes.md").is_file())
+        self.assertNotIn(f"{self.PLACEHOLDER}/my-notes.md", self._committed())
+
+    def test_a_staged_note_inside_the_sprint_placeholder_stays_staged(self) -> None:
+        rel = f"{self.PLACEHOLDER}/staged-notes.md"
+        (self.proj / rel).write_text("private, staged\n")
+        _git(self.proj, "add", "--", rel, env=self.env)
+        r = self._run_bootstrap()
+        self._assert_rename_skipped(r)
+        self.assertFalse([p for p in self._committed() if p.endswith("staged-notes.md")],
+                         "a staged note inside the placeholder was committed")
+        self.assertIn(rel, self._staged(), "the adopter's staged note was moved or dropped")
+
+    def test_untracked_sprint_md_beside_a_tracked_file_is_not_lost(self) -> None:
+        # Copy-in adoption: the placeholder holds a tracked file of the
+        # project's and an untracked SPRINT.md from the skeleton. A rename
+        # that commits only the tracked file would drop SPRINT.md's edit and
+        # the rerun would skip it; bootstrap leaves the placeholder instead.
+        _git(self.proj, "rm", "-q", "--cached", "--", f"{self.PLACEHOLDER}/SPRINT.md", env=self.env)
+        (self.proj / self.PLACEHOLDER / "TEAM.md").write_text("tracked\n")
+        _git(self.proj, "add", "--", f"{self.PLACEHOLDER}/TEAM.md", env=self.env)
+        _git(self.proj, "commit", "-q", "-m", "copy-in", env=self.env)
+        r = self._run_bootstrap()
+        self._assert_rename_skipped(r)
 
     def test_index_directory_is_not_committed(self) -> None:
         # The regenerable index is not bootstrap's to commit; an adopter's

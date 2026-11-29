@@ -145,7 +145,54 @@ class ParsedWorkflowCoverage(unittest.TestCase):
         self.assertEqual(len(unsafe_run_expressions(doc)), 2)
 
 
+GUARD = '[[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]'
+
+
+def pr_number_guard_problems(run: str) -> list:
+    """The first use of $PR_NUMBER must be the numeric check, and the check
+    must stop the step (`exit` with a non-zero status) before anything else."""
+    first = run.find("$PR_NUMBER")
+    if first == -1:
+        return []
+    lines = run.splitlines()
+    for i, line in enumerate(lines):
+        if "$PR_NUMBER" in line:
+            break
+    head = lines[i].strip()
+    if not (head.startswith("if " + GUARD) and head.endswith("then")):
+        return [f"first use of $PR_NUMBER is not the guard: {head!r}"]
+    body = []
+    for line in lines[i + 1:]:
+        if line.strip() == "fi":
+            break
+        body.append(line.strip())
+    else:
+        return ["guard has no closing fi"]
+    if not any(re.fullmatch(r"exit [1-9][0-9]*", b) for b in body):
+        return ["guard does not exit non-zero"]
+    return []
+
+
 class ClaimGradePrNumber(unittest.TestCase):
+    def test_every_pr_number_consumer_rejects_invalid_input(self) -> None:
+        doc = load_workflow((WORKFLOWS / "claim-grade.yml").read_text(encoding="utf-8"))
+        users = 0
+        for _, job in _jobs(doc):
+            for step in _steps(job):
+                run = str(step.get("run", ""))
+                if "$PR_NUMBER" in run:
+                    users += 1
+                    self.assertEqual(pr_number_guard_problems(run), [], step.get("name"))
+        self.assertGreater(users, 0)
+
+    def test_guard_check_refuses_a_guard_that_does_not_exit(self) -> None:
+        for run in (
+            'if ' + GUARD + '; then\n  echo bad\nfi\n./x --pr "$PR_NUMBER"\n',
+            'if ' + GUARD + '; then\n  exit 0\nfi\n./x --pr "$PR_NUMBER"\n',
+            './x --pr "$PR_NUMBER"\n',
+        ):
+            self.assertTrue(pr_number_guard_problems(run), run)
+
     def test_every_step_using_pr_number_validates_it_first(self) -> None:
         text = (WORKFLOWS / "claim-grade.yml").read_text(encoding="utf-8")
         guard = '[[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]'
