@@ -342,6 +342,24 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, "the frontmatter hook did not block the commit")
         self.assertEqual(_git(self.proj, "rev-parse", "HEAD", env=self.env).strip(), head)
 
+    def test_an_adopter_backup_file_survives_templating(self) -> None:
+        bak = self.proj / ".agentile/CONFIG.md.bak"
+        bak.write_text("adopter's backup\n")
+        r = self._run_bootstrap()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(bak.is_file(), "bootstrap deleted the adopter's CONFIG.md.bak")
+        self.assertEqual(bak.read_text(), "adopter's backup\n")
+
+    def test_a_dangling_symlink_target_is_left_alone(self) -> None:
+        outside = self.tmp / "outside" / "baseline.json"
+        outside.parent.mkdir()
+        link = self.proj / ".agentile/coverage/baseline.json"
+        link.symlink_to(outside)
+        r = self._run_bootstrap()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(outside.exists(), "bootstrap wrote through a symlink out of the checkout")
+        self.assertNotIn(".agentile/coverage/baseline.json", self._committed())
+
 
 if __name__ == "__main__":
     unittest.main()

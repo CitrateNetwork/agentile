@@ -226,6 +226,8 @@ class ClaimGradePrNumber(unittest.TestCase):
             'if ' + GUARD + '; then\n  ./x --pr "$PR_NUMBER"\n  exit 1\nfi\n',
             'if ' + GUARD + '; then\n  echo ok\nelse\n  exit 1\nfi\n./x --pr "$PR_NUMBER"\n',
             'if ' + GUARD + '; then\n  exit 1\n  echo never\nfi\n',
+            './x --pr "${PR_NUMBER}"\n',
+            'echo start\n./x --pr ${PR_NUMBER:-0}\n',
             './x --pr "$PR_NUMBER"\n',
         ):
             self.assertTrue(pr_number_guard_problems(run), run)
