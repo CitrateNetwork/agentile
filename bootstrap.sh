@@ -194,8 +194,12 @@ fi
 
 DAY_ZERO_DATE="$(today_iso)"
 DAY_ZERO_TS="$(now_iso)"
-DAY_ZERO_COMMIT="$(git -C "$PROJECT_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
-GIT_BRANCH="$(git -C "$PROJECT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
+# `rev-parse --verify` prints nothing when HEAD has no commit yet (a fresh
+# `git init`); plain `rev-parse HEAD` would print "HEAD" before failing and
+# the fallback would be appended to it, putting a newline into the sed
+# replacements below.
+DAY_ZERO_COMMIT="$(git -C "$PROJECT_ROOT" rev-parse -q --verify HEAD 2>/dev/null || echo unknown)"
+GIT_BRANCH="$(git -C "$PROJECT_ROOT" symbolic-ref -q --short HEAD 2>/dev/null || echo main)"
 
 echo
 echo "Project:    $PROJECT_NAME"
@@ -477,7 +481,7 @@ if [[ "$INSTALL_HOOKS" -eq 1 ]] && [[ -d "$PROJECT_ROOT/.claude/hooks" ]]; then
   # UPDATE it (e.g. to ship a hook security fix), while still refusing to
   # clobber a genuinely foreign hook. The marker is matched with `grep -qF`
   # against the exact string we write — no case-sensitivity trap.
-  local hook_marker="agentile-hook-bridge"
+  hook_marker="agentile-hook-bridge"
   install_hook() {
     local src="$1" dst_name="$2"
     local dst="$git_hooks_dir/$dst_name"

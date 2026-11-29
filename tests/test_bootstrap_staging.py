@@ -430,5 +430,110 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
         self.assertFalse(outside.exists(), "settings were written through a symlink")
 
 
+class BootstrapRunsEndToEnd(unittest.TestCase):
+    """A default run (hooks installed) and a run in a repository with no
+    commits yet both reach the bootstrap commit."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="ag-boot-e2e-"))
+        self.proj = self.tmp / "proj"
+        home = self.tmp / "home"
+        home.mkdir()
+        self.env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": str(home),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.invalid",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.invalid",
+            "LC_ALL": "C",
+        }
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z"], cwd=REPO, check=True, capture_output=True
+        ).stdout.decode().split("\0")
+        for rel in filter(None, tracked):
+            src = REPO / rel
+            if not src.is_file():
+                continue
+            dst = self.proj / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+        _git(self.proj, "init", "-q", "-b", "main", env=self.env)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp)
+
+    def _run(self, *extra: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["bash", str(self.proj / "bootstrap.sh"), "--non-interactive",
+             "--project-name=demo", *extra],
+            cwd=self.proj, env=self.env, capture_output=True, text=True,
+        )
+
+    def _hooks_dir(self) -> Path:
+        hooks = Path(_git(self.proj, "rev-parse", "--git-path", "hooks", env=self.env).strip())
+        return hooks if hooks.is_absolute() else self.proj / hooks
+
+    def _head_files(self) -> set:
+        return set(_git(self.proj, "show", "--name-only", "--format=", "HEAD",
+                        env=self.env).split())
+
+    def test_default_run_installs_hooks_and_commits(self) -> None:
+        _git(self.proj, "add", "-A", env=self.env)
+        _git(self.proj, "commit", "-q", "-m", "skeleton", env=self.env)
+        before = _git(self.proj, "rev-parse", "HEAD", env=self.env).strip()
+        r = self._run()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("can only be used in a function", r.stderr)
+        self.assertIn("Committed.", r.stdout)
+        self.assertNotEqual(_git(self.proj, "rev-parse", "HEAD", env=self.env).strip(), before,
+                            "no bootstrap commit was made")
+        self.assertIn(".agentile/CONFIG.md", self._head_files())
+        for name in ("pre-commit", "commit-msg", "post-commit"):
+            hook = self._hooks_dir() / name
+            self.assertTrue(hook.is_file(), f"{name} hook not installed")
+            self.assertIn("agentile-hook-bridge", hook.read_text())
+            self.assertTrue(os.access(hook, os.X_OK), f"{name} hook not executable")
+
+    def test_a_rerun_updates_its_own_hooks_and_keeps_a_foreign_one(self) -> None:
+        _git(self.proj, "add", "-A", env=self.env)
+        _git(self.proj, "commit", "-q", "-m", "skeleton", env=self.env)
+        hooks = self._hooks_dir()
+        hooks.mkdir(parents=True, exist_ok=True)
+        foreign = hooks / "post-commit"
+        foreign.write_text("#!/bin/sh\necho mine\n")
+        foreign.chmod(0o755)
+        r = self._run()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(foreign.read_text(), "#!/bin/sh\necho mine\n", "a foreign hook was replaced")
+        r2 = self._run()
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        self.assertIn("Updated pre-commit", r2.stdout)
+        self.assertEqual(foreign.read_text(), "#!/bin/sh\necho mine\n")
+
+    def test_a_repository_with_no_commits_is_bootstrapped(self) -> None:
+        r = self._run("--no-hooks")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Committed.", r.stdout)
+        files = self._head_files()
+        for rel in (".agentile/CONFIG.md", ".agentile/coverage/BASELINE.md",
+                    ".agentile/coverage/baseline.json", "CLAUDE.md"):
+            self.assertIn(rel, files)
+        import json
+        baseline = json.loads((self.proj / ".agentile/coverage/baseline.json").read_text())
+        self.assertEqual(baseline["day_zero_commit"], "unknown")
+        md = (self.proj / ".agentile/coverage/BASELINE.md").read_text()
+        self.assertNotIn("<full git hash>", md)
+        self.assertNotIn("HEAD\nunknown", md)
+
+    def test_a_repository_with_no_commits_and_default_hooks(self) -> None:
+        r = self._run()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(".agentile/CONFIG.md", self._head_files())
+        self.assertTrue((self._hooks_dir() / "pre-commit").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()
