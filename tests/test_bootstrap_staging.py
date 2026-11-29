@@ -94,6 +94,60 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
         self.assertTrue(any(p.startswith(".agentile/sprints/active/") and
                             "YYYY-XX-XX" not in p for p in changed), changed)
 
+    def _committed(self) -> set:
+        return set(_git(self.proj, "ls-tree", "-r", "--name-only", "HEAD",
+                        env=self.env).split())
+
+    def _staged(self) -> set:
+        return set(_git(self.proj, "diff", "--cached", "--name-only",
+                        env=self.env).split())
+
+    def test_prestaged_file_is_not_committed_and_stays_staged(self) -> None:
+        # The commit must hold bootstrap's paths only, whatever the adopter
+        # had already staged; their staged change is kept, not dropped.
+        staged = self.proj / "staged-secret.txt"
+        staged.write_text("staged before bootstrap\n")
+        _git(self.proj, "add", "--", "staged-secret.txt", env=self.env)
+        r = self._run_bootstrap()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("staged-secret.txt", self._committed(),
+                         "a file staged before bootstrap was committed")
+        self.assertIn("staged-secret.txt", self._staged(),
+                      "the adopter's staged change was dropped from the index")
+        changed = set(_git(self.proj, "show", "--name-only", "--format=", "HEAD",
+                           env=self.env).split())
+        self.assertIn(".agentile/CONFIG.md", changed, "bootstrap commit missing")
+
+    PREEXISTING = (
+        "CLAUDE.md",
+        ".agentile/CONFIG.md",
+        ".agentile/PRODUCT_SPEC.md",
+        ".agentile/coverage/BASELINE.md",
+        ".agentile/coverage/baseline.json",
+    )
+
+    def test_files_left_in_place_are_not_committed(self) -> None:
+        # Bootstrap says "already exists; leaving in place" for these. A file
+        # it did not write is the adopter's (e.g. private notes in CLAUDE.md)
+        # and must not be staged or committed.
+        for rel in self.PREEXISTING:
+            p = self.proj / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(f"adopter's own {rel}\n")
+        r = self._run_bootstrap()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("CLAUDE.md already exists; leaving in place", r.stdout)
+        committed, staged = self._committed(), self._staged()
+        for rel in self.PREEXISTING:
+            with self.subTest(rel=rel):
+                self.assertNotIn(rel, committed, f"{rel} was committed")
+                self.assertNotIn(rel, staged, f"{rel} was staged")
+                self.assertEqual((self.proj / rel).read_text(),
+                                 f"adopter's own {rel}\n", f"{rel} was rewritten")
+        self.assertTrue(any(p.startswith(".agentile/sprints/active/") and
+                            "YYYY-XX-XX" not in p for p in committed),
+                        "the generated Sprint 0 rename was not committed")
+
 
 if __name__ == "__main__":
     unittest.main()
