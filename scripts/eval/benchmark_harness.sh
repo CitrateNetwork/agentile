@@ -44,8 +44,19 @@ BASELINES_DIR="${PROJECT_ROOT}/scripts/eval/baselines"
 mkdir -p "${BASELINES_DIR}"
 
 TIMESTAMP="$(date -u +%Y-%m-%dT%H%M%SZ)"
-GIT_SHA="$(git -C "${PROJECT_ROOT}" rev-parse HEAD 2>/dev/null || echo unknown)"
-GIT_BRANCH="$(git -C "${PROJECT_ROOT}" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+# `rev-parse --verify` prints nothing when HEAD has no commit yet; plain
+# `rev-parse HEAD` prints "HEAD" before failing, and the fallback would be
+# appended after a newline, which is not valid inside a JSON string. The
+# branch comes from `symbolic-ref` (works before the first commit); a
+# detached HEAD reports "HEAD", as before.
+GIT_SHA="$(git -C "${PROJECT_ROOT}" rev-parse -q --verify HEAD 2>/dev/null || echo unknown)"
+if ! GIT_BRANCH="$(git -C "${PROJECT_ROOT}" symbolic-ref -q --short HEAD 2>/dev/null)"; then
+  if [[ "${GIT_SHA}" != unknown ]]; then GIT_BRANCH="HEAD"; else GIT_BRANCH="unknown"; fi
+fi
+# The branch goes into a JSON string: escape the two characters a ref name
+# can carry that JSON would misread (git refuses control characters).
+json_str() { local v="${1//\\/\\\\}"; printf '%s' "${v//\"/\\\"}"; }
+GIT_BRANCH_JSON="$(json_str "${GIT_BRANCH}")"
 RUN_ID="${TIMESTAMP}_${GIT_SHA:0:8}"
 OUT_FILE="${BASELINES_DIR}/${RUN_ID}.json"
 LATEST="${BASELINES_DIR}/latest.json"
@@ -58,7 +69,7 @@ if [[ ! -d "${SCENARIOS_DIR}" ]] || ! find "${SCENARIOS_DIR}" -mindepth 1 -maxde
   "run_id": "${RUN_ID}",
   "timestamp": "${TIMESTAMP}",
   "git_sha": "${GIT_SHA}",
-  "git_branch": "${GIT_BRANCH}",
+  "git_branch": "${GIT_BRANCH_JSON}",
   "scenarios": [],
   "metrics": {}
 }
@@ -117,7 +128,7 @@ cat > "${OUT_FILE}" <<EOF
   "run_id": "${RUN_ID}",
   "timestamp": "${TIMESTAMP}",
   "git_sha": "${GIT_SHA}",
-  "git_branch": "${GIT_BRANCH}",
+  "git_branch": "${GIT_BRANCH_JSON}",
   "scenarios": [${scenarios_concat}],
   "metrics": {${metrics_json}}
 }
