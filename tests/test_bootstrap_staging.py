@@ -252,6 +252,53 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
         self._assert_rename_skipped(r)
         self.assertFalse([p for p in self._staged() if "sprint-0-bootstrap" in p])
 
+    def test_a_staged_deletion_of_a_target_is_kept(self) -> None:
+        # CLAUDE.md is committed, and the adopter has staged its removal.
+        (self.proj / "CLAUDE.md").write_text("committed CLAUDE.md\n")
+        _git(self.proj, "add", "--", "CLAUDE.md", env=self.env)
+        _git(self.proj, "commit", "-q", "-m", "claude", env=self.env)
+        _git(self.proj, "rm", "-q", "--", "CLAUDE.md", env=self.env)
+        r = self._run_bootstrap()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((self.proj / "CLAUDE.md").exists(), "CLAUDE.md was regenerated")
+        self.assertIn("CLAUDE.md", self._staged(), "the staged deletion was cancelled")
+
+    def test_an_index_only_dated_destination_skips_the_rename(self) -> None:
+        # Copy-in: the placeholder is untracked, and the adopter staged their
+        # own dated SPRINT.md, then removed its working copy.
+        _git(self.proj, "rm", "-q", "-r", "--cached", "--", self.PLACEHOLDER, env=self.env)
+        _git(self.proj, "commit", "-q", "-m", "untrack placeholder", env=self.env)
+        import datetime
+        day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        dated = f".agentile/sprints/active/{day}-sprint-0-bootstrap/SPRINT.md"
+        (self.proj / dated).parent.mkdir(parents=True)
+        (self.proj / dated).write_text("adopter's own sprint\n")
+        _git(self.proj, "add", "--", dated, env=self.env)
+        shutil.rmtree((self.proj / dated).parent)
+        r = self._run_bootstrap()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(_git(self.proj, "show", f":{dated}", env=self.env),
+                         "adopter's own sprint\n", "the staged dated SPRINT.md was replaced")
+        self.assertNotIn(dated, self._committed())
+
+    def test_recovery_commands_quote_each_path(self) -> None:
+        import shlex
+        odd = f"{self.PLACEHOLDER}/notes; touch PWNED.md"
+        (self.proj / odd).write_text("tracked\n")
+        _git(self.proj, "add", "--", odd, env=self.env)
+        _git(self.proj, "commit", "-q", "-m", "odd name", env=self.env)
+        (self.proj / ".gitattributes").write_text("CLAUDE.md filter=boom\n")
+        _git(self.proj, "config", "filter.boom.clean", "false", env=self.env)
+        _git(self.proj, "config", "filter.boom.required", "true", env=self.env)
+        r = self._run_bootstrap()
+        self.assertNotEqual(r.returncode, 0)
+        commit_lines = [l.strip() for l in r.stderr.splitlines() if l.strip().startswith("git commit --only")]
+        self.assertEqual(len(commit_lines), 1, r.stderr)
+        argv = shlex.split(commit_lines[0])
+        self.assertIn("CLAUDE.md", argv)
+        renamed = [a for a in argv if a.endswith("/notes; touch PWNED.md")]
+        self.assertEqual(len(renamed), 2, f"paths not quoted one per argument: {argv}")
+
 
 if __name__ == "__main__":
     unittest.main()

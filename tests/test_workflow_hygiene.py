@@ -107,6 +107,17 @@ class RunBodyExpressions(unittest.TestCase):
         )
         self.assertEqual(len(unsafe_run_expressions(load_workflow(sample))), 1)
 
+    def test_detector_sees_an_expression_split_across_lines(self) -> None:
+        sample = (
+            "jobs:\n"
+            "  a:\n"
+            "    steps:\n"
+            "      - run: |\n"
+            "          echo \"${{\n"
+            "            github.event.inputs.pr }}\"\n"
+        )
+        self.assertEqual(len(unsafe_run_expressions(load_workflow(sample))), 1)
+
 
 class ActionRefs(unittest.TestCase):
     def test_every_uses_line_is_pinned(self) -> None:
