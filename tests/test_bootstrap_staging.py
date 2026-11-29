@@ -373,6 +373,25 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
         self.assertEqual(outside.read_text(), "status: template\nadopter's file\n",
                          "bootstrap rewrote a file outside the checkout")
 
+    def test_a_symlinked_parent_directory_stops_bootstrap(self) -> None:
+        # .agentile/sprints/active committed as a symlink to a directory
+        # outside the checkout: nothing outside may be renamed or rewritten.
+        active = self.proj / ".agentile/sprints/active"
+        outside = self.tmp / "outside-active"
+        shutil.copytree(active, outside)
+        before = sorted(p.name for p in outside.iterdir())
+        sprint_before = (outside / "YYYY-XX-XX-sprint-0-bootstrap/SPRINT.md").read_text()
+        _git(self.proj, "rm", "-q", "-r", "--", ".agentile/sprints/active", env=self.env)
+        active.symlink_to(outside)
+        _git(self.proj, "add", "--", ".agentile/sprints/active", env=self.env)
+        _git(self.proj, "commit", "-q", "--no-verify", "-m", "symlinked active", env=self.env)
+        r = self._run_bootstrap()
+        self.assertNotEqual(r.returncode, 0, "bootstrap ran through a symlinked directory")
+        self.assertIn("symlink", r.stderr)
+        self.assertEqual(sorted(p.name for p in outside.iterdir()), before, "renamed outside the checkout")
+        self.assertEqual((outside / "YYYY-XX-XX-sprint-0-bootstrap/SPRINT.md").read_text(), sprint_before)
+        self.assertFalse((self.proj / ".agentile/CONFIG.md").exists(), "bootstrap wrote files before refusing")
+
 
 if __name__ == "__main__":
     unittest.main()
