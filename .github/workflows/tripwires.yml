@@ -64,7 +64,7 @@ jobs:
       # vacuity, bootstrap staging, workflow hygiene), named file by file so
       # an adopting project's own tests/ never run here without their
       # dependencies. Add a new skeleton test module to SKELETON_TESTS.
-      # Skipped cleanly when none of them is present.
+      # Skipped cleanly when tests/.agentile-skeleton-suite is absent.
       - name: Run the skeleton regression tests
         env:
           # In the skeleton's own repository the suite is required; an

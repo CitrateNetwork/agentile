@@ -161,6 +161,18 @@ if ! git -C "$PROJECT_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
   exit 1
 fi
 
+# Every directory bootstrap writes into must be a real directory inside the
+# checkout. A symlinked .agentile, .claude or sprint directory would let the
+# rename and the templating act on files outside it (git itself refuses to
+# stage "beyond a symbolic link", but only after the writes).
+for rel_dir in .agentile .agentile/coverage .agentile/sprints .agentile/sprints/active \
+               .agentile/sprints/active/YYYY-XX-XX-sprint-0-bootstrap .claude; do
+  if [[ -L "$PROJECT_ROOT/$rel_dir" ]]; then
+    echo "ERROR: $rel_dir is a symlink; bootstrap writes only inside the checkout. Refusing." >&2
+    exit 1
+  fi
+done
+
 echo "==================================================================="
 echo "  Agentile bootstrap — skeleton $SKELETON_VERSION"
 echo "==================================================================="
@@ -356,7 +368,9 @@ if [[ -d "$placeholder_dir" ]]; then
       done < <(git -C "$PROJECT_ROOT" -c core.quotePath=false ls-tree -r -z HEAD -- "$old_rel")
     fi
     placeholder_busy=""
-    if [[ -n "$non_regular" ]]; then
+    if [[ -L "$placeholder_dir/SPRINT.md" ]]; then
+      placeholder_busy="its SPRINT.md is a symlink"
+    elif [[ -n "$non_regular" ]]; then
       placeholder_busy="it holds a symlink or submodule ($non_regular)"
     elif [[ -n "$(git -C "$PROJECT_ROOT" status --porcelain --untracked-files=no -- "$old_rel")" ]]; then
       placeholder_busy="it has staged or uncommitted changes"
