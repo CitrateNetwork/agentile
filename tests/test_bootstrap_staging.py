@@ -153,6 +153,58 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
                             "YYYY-XX-XX" not in p for p in committed),
                         "the generated Sprint 0 rename was not committed")
 
+    PLACEHOLDER = ".agentile/sprints/active/YYYY-XX-XX-sprint-0-bootstrap"
+
+    def test_a_note_inside_the_sprint_placeholder_is_not_committed(self) -> None:
+        # The rename moves the whole directory on disk; only the tracked
+        # files it renames belong in the commit, not a note the adopter kept
+        # beside SPRINT.md.
+        (self.proj / self.PLACEHOLDER / "my-notes.md").write_text("private\n")
+        r = self._run_bootstrap()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        committed = self._committed()
+        self.assertFalse([p for p in committed if p.endswith("my-notes.md")],
+                         "a note inside the Sprint 0 placeholder was committed")
+        self.assertFalse([p for p in self._staged() if p.endswith("my-notes.md")])
+        self.assertTrue(any(p.endswith("-sprint-0-bootstrap/SPRINT.md") and
+                            "YYYY-XX-XX" not in p for p in committed))
+
+    def test_index_directory_is_not_committed(self) -> None:
+        # The regenerable index is not bootstrap's to commit; an adopter's
+        # edit to a tracked file there stays theirs.
+        (self.proj / ".agentile/INDEX/.gitkeep").write_text("adopter edit\n")
+        r = self._run_bootstrap()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        changed = set(_git(self.proj, "show", "--name-only", "--format=", "HEAD",
+                           env=self.env).split())
+        self.assertFalse([p for p in changed if p.startswith(".agentile/INDEX/")], changed)
+        self.assertNotIn(".agentile/INDEX/.gitkeep", self._staged())
+
+    def test_seeded_settings_stay_local(self) -> None:
+        # .claude/settings.json is documented as gitignored: it is seeded
+        # locally and never staged or committed.
+        r = self._run_bootstrap()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((self.proj / ".claude/settings.json").is_file(), "settings not seeded")
+        self.assertNotIn(".claude/settings.json", self._committed())
+        self.assertNotIn(".claude/settings.json", self._staged())
+        ignored = subprocess.run(["git", "check-ignore", "-q", ".claude/settings.json"],
+                                 cwd=self.proj, env=self.env)
+        self.assertEqual(ignored.returncode, 0, ".claude/settings.json is not gitignored")
+
+    def test_a_staging_error_stops_before_the_commit(self) -> None:
+        # A generated file that cannot be staged (here a failing clean
+        # filter) must not produce a partial bootstrap commit.
+        (self.proj / ".gitattributes").write_text("CLAUDE.md filter=boom\n")
+        _git(self.proj, "config", "filter.boom.clean", "false", env=self.env)
+        _git(self.proj, "config", "filter.boom.required", "true", env=self.env)
+        head = _git(self.proj, "rev-parse", "HEAD", env=self.env).strip()
+        r = self._run_bootstrap()
+        self.assertNotEqual(r.returncode, 0, "bootstrap reported success after a staging error")
+        self.assertIn("CLAUDE.md", r.stderr)
+        self.assertEqual(_git(self.proj, "rev-parse", "HEAD", env=self.env).strip(), head,
+                         "bootstrap committed a subset after a staging error")
+
 
 if __name__ == "__main__":
     unittest.main()

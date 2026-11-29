@@ -92,6 +92,32 @@ class ActionRefs(unittest.TestCase):
         self.assertEqual(bad, [])
 
 
+class ParsedWorkflowCoverage(unittest.TestCase):
+    """The scanners must see every workflow file GitHub runs (.yml and .yaml)
+    and every valid YAML spelling of a step key (quoted, flow-style)."""
+
+    def test_discovery_includes_both_extensions(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("a.yml", "b.yaml", "c.txt"):
+                (Path(d) / name).write_text("")
+            self.assertEqual([p.name for p in workflow_files(Path(d))], ["a.yml", "b.yaml"])
+
+    def test_quoted_and_flow_style_keys_are_seen(self) -> None:
+        sample = (
+            "jobs:\n"
+            "  a:\n"
+            "    steps:\n"
+            "      - \"uses\": actions/checkout@v4\n"
+            "      - {uses: 'actions/cache@v4'}\n"
+            "      - \"run\": echo \"${{ github.event.inputs.pr }}\"\n"
+            "      - {name: x, run: 'echo ${{ steps.s.outputs.o }}'}\n"
+        )
+        doc = load_workflow(sample)
+        self.assertEqual(sorted(unpinned_refs(doc)), ["actions/cache@v4", "actions/checkout@v4"])
+        self.assertEqual(len(unsafe_run_expressions(doc)), 2)
+
+
 class ClaimGradePrNumber(unittest.TestCase):
     def test_every_step_using_pr_number_validates_it_first(self) -> None:
         text = (WORKFLOWS / "claim-grade.yml").read_text(encoding="utf-8")
