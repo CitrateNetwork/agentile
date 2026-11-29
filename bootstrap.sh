@@ -23,10 +23,6 @@
 
 set -euo pipefail
 
-# Every path bootstrap hands to git is a concrete file name, never a pattern:
-# a name such as `a*.md` must match only itself.
-export GIT_LITERAL_PATHSPECS=1
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
@@ -214,8 +210,19 @@ record_path() { bootstrap_paths+=("$1"); }
 # A path committed in HEAD counts too: its absence is a deletion of theirs.
 target_present() {
   [[ -e "$PROJECT_ROOT/$1" ]] \
-    || git -C "$PROJECT_ROOT" ls-files --error-unmatch -- "$1" >/dev/null 2>&1 \
+    || git -C "$PROJECT_ROOT" ls-files --error-unmatch -- "$(lit "$1")" >/dev/null 2>&1 \
     || git -C "$PROJECT_ROOT" cat-file -e "HEAD:$1" 2>/dev/null
+}
+
+# Every path bootstrap hands to git as a pathspec is a concrete file name,
+# never a pattern: `:(literal)` makes a name such as `a*.md` match only
+# itself. Per path, not GIT_LITERAL_PATHSPECS, which commit hooks would
+# inherit (their own glob pathspecs would then match nothing).
+lit() { printf ':(literal)%s' "$1"; }
+lit_all() {
+  literal_args=()
+  local arg
+  for arg in "$@"; do literal_args+=("$(lit "$arg")"); done
 }
 
 # Shell-quote each argument, for the commands printed for the adopter to
@@ -336,7 +343,7 @@ if [[ -d "$placeholder_dir" ]]; then
     else
       # Every destination must be committable: the adopter's ignore rules win.
       for tracked_name in ${head_tracked[@]+"${head_tracked[@]}"} SPRINT.md; do
-        if GIT_LITERAL_PATHSPECS=0 git -C "$PROJECT_ROOT" check-ignore -q --no-index -- "$new_rel/$tracked_name"; then
+        if git -C "$PROJECT_ROOT" check-ignore -q --no-index -- "$new_rel/$tracked_name"; then
           placeholder_busy="the dated destination is gitignored here"
           break
         fi
@@ -476,30 +483,30 @@ failed_paths=()
 for rel_path in ${bootstrap_paths[@]+"${bootstrap_paths[@]}"}; do
   if [[ -e "$PROJECT_ROOT/$rel_path" ]]; then
     # The adopter's own ignore rules win: an ignored file stays local.
-    if GIT_LITERAL_PATHSPECS=0 git -C "$PROJECT_ROOT" check-ignore -q --no-index -- "$rel_path" \
-       && ! git -C "$PROJECT_ROOT" ls-files --error-unmatch -- "$rel_path" >/dev/null 2>&1; then
+    if git -C "$PROJECT_ROOT" check-ignore -q --no-index -- "$rel_path" \
+       && ! git -C "$PROJECT_ROOT" ls-files --error-unmatch -- "$(lit "$rel_path")" >/dev/null 2>&1; then
       echo "       $rel_path is gitignored here; leaving it out of the commit."
       continue
     fi
     # Any other failure (a clean filter, a lock) stops the commit: a partial
     # bootstrap commit followed by a rerun that skips the now-existing file
     # would never add it.
-    if ! git_err="$(git -C "$PROJECT_ROOT" add -- "$rel_path" 2>&1)"; then
+    if ! git_err="$(git -C "$PROJECT_ROOT" add -- "$(lit "$rel_path")" 2>&1)"; then
       stage_errors+=("$rel_path: ${git_err##*$'\n'}")
       failed_paths+=("$rel_path")
       continue
     fi
-  elif ! git -C "$PROJECT_ROOT" ls-files --error-unmatch -- "$rel_path" >/dev/null 2>&1; then
+  elif ! git -C "$PROJECT_ROOT" ls-files --error-unmatch -- "$(lit "$rel_path")" >/dev/null 2>&1; then
     # Gone from disk and from the index: a removal `git mv` already staged
     # (the Sprint 0 placeholder). Nothing to add; the check below finds it.
     :
   else
-    if ! git -C "$PROJECT_ROOT" rm -q --cached -- "$rel_path" >/dev/null 2>&1; then
+    if ! git -C "$PROJECT_ROOT" rm -q --cached -- "$(lit "$rel_path")" >/dev/null 2>&1; then
       stage_errors+=("$rel_path: could not stage its removal")
       failed_paths+=("$rel_path")
     fi
   fi
-  if [[ -n "$(git -C "$PROJECT_ROOT" diff --cached --name-only -- "$rel_path")" ]]; then
+  if [[ -n "$(git -C "$PROJECT_ROOT" diff --cached --name-only -- "$(lit "$rel_path")")" ]]; then
     staged_paths+=("$rel_path")
   fi
 done
@@ -509,13 +516,17 @@ if [[ "${#stage_errors[@]}" -gt 0 ]]; then
     echo "         $stage_error" >&2
   done
   echo "       Fix the cause, then stage those and commit bootstrap's files:" >&2
-  echo "         git --literal-pathspecs add -A -- $(shell_quote "${failed_paths[@]}")" >&2
-  echo "         git --literal-pathspecs commit --only -- $(shell_quote ${staged_paths[@]+"${staged_paths[@]}"} "${failed_paths[@]}")" >&2
+  lit_all "${failed_paths[@]}"
+  echo "         git add -A -- $(shell_quote "${literal_args[@]}")" >&2
+  lit_all ${staged_paths[@]+"${staged_paths[@]}"} "${failed_paths[@]}"
+  echo "         git commit --only -- $(shell_quote "${literal_args[@]}")" >&2
   exit 1
 fi
 if [[ "${#staged_paths[@]}" -eq 0 ]]; then
   echo "       Nothing to commit."
 else
+  lit_all "${staged_paths[@]}"
+  staged_literal=("${literal_args[@]}")
   if confirm "Commit the bootstrap now?"; then
     # Report the ACTUAL git-commit exit status. A failing commit hook
     # (e.g. a pre-commit that rejects the change) must not be masked by a
@@ -527,17 +538,17 @@ else
 - License: ${LICENSE_KIND}
 - Languages: ${LANGUAGES}
 - Day zero: ${DAY_ZERO_DATE} @ ${DAY_ZERO_COMMIT:0:8}
-" -- "${staged_paths[@]}" >/dev/null; then
+" -- "${staged_literal[@]}" >/dev/null; then
       echo "       Committed."
     else
       echo "       ERROR: 'git commit' failed (exit $?). Bootstrap changes remain STAGED." >&2
       echo "       Resolve the failure (often a commit hook) and commit manually:" >&2
-      echo "         git --literal-pathspecs commit --only -- $(shell_quote "${staged_paths[@]}")" >&2
+      echo "         git commit --only -- $(shell_quote "${staged_literal[@]}")" >&2
       exit 1
     fi
   else
     echo "       Skipped commit. Bootstrap's changes are staged; commit them with:"
-    echo "         git --literal-pathspecs commit --only -- $(shell_quote "${staged_paths[@]}")"
+    echo "         git commit --only -- $(shell_quote "${staged_literal[@]}")"
   fi
 fi
 

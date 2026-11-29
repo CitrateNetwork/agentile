@@ -292,11 +292,11 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
         _git(self.proj, "config", "filter.boom.required", "true", env=self.env)
         r = self._run_bootstrap()
         self.assertNotEqual(r.returncode, 0)
-        commit_lines = [l.strip() for l in r.stderr.splitlines() if l.strip().startswith("git --literal-pathspecs commit --only")]
+        commit_lines = [l.strip() for l in r.stderr.splitlines() if l.strip().startswith("git commit --only")]
         self.assertEqual(len(commit_lines), 1, r.stderr)
         argv = shlex.split(commit_lines[0])
-        self.assertIn("CLAUDE.md", argv)
-        renamed = [a for a in argv if a.endswith("/notes; touch PWNED.md")]
+        self.assertIn(":(literal)CLAUDE.md", argv)
+        renamed = [a for a in argv if a.startswith(":(literal)") and a.endswith("/notes; touch PWNED.md")]
         self.assertEqual(len(renamed), 2, f"paths not quoted one per argument: {argv}")
 
     def test_paths_are_literal_pathspecs(self) -> None:
@@ -315,10 +315,12 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
         _git(self.proj, "config", "filter.boom.required", "true", env=self.env)
         r = self._run_bootstrap()
         self.assertNotEqual(r.returncode, 0)
+        import shlex
         printed = [l.strip() for l in r.stderr.splitlines() if l.strip().startswith("git ")]
         self.assertTrue(printed, r.stderr)
         for line in printed:
-            self.assertTrue(line.startswith("git --literal-pathspecs "), line)
+            paths = shlex.split(line.split(" -- ", 1)[1])
+            self.assertTrue(paths and all(a.startswith(":(literal)") for a in paths), line)
 
     def test_commit_hooks_still_see_their_globs(self) -> None:
         # Bootstrap's literal paths must not leak into hooks: the Rule-12
