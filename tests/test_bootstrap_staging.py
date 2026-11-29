@@ -299,6 +299,27 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
         renamed = [a for a in argv if a.endswith("/notes; touch PWNED.md")]
         self.assertEqual(len(renamed), 2, f"paths not quoted one per argument: {argv}")
 
+    def test_paths_are_literal_pathspecs(self) -> None:
+        # A recorded path with glob characters must match only itself, in
+        # bootstrap's own git calls and in the commands it prints.
+        star = f"{self.PLACEHOLDER}/a*.md"
+        (self.proj / star).write_text("tracked\n")
+        _git(self.proj, "add", "--", star, env=self.env)
+        _git(self.proj, "commit", "-q", "-m", "glob name", env=self.env)
+        # A file only a glob would match, staged outside bootstrap's paths.
+        other = "a-staged.md"
+        (self.proj / other).write_text("adopter\n")
+        _git(self.proj, "add", "--", other, env=self.env)
+        (self.proj / ".gitattributes").write_text("CLAUDE.md filter=boom\n")
+        _git(self.proj, "config", "filter.boom.clean", "false", env=self.env)
+        _git(self.proj, "config", "filter.boom.required", "true", env=self.env)
+        r = self._run_bootstrap()
+        self.assertNotEqual(r.returncode, 0)
+        printed = [l.strip() for l in r.stderr.splitlines() if l.strip().startswith("git ")]
+        self.assertTrue(printed, r.stderr)
+        for line in printed:
+            self.assertTrue(line.startswith("git --literal-pathspecs "), line)
+
 
 if __name__ == "__main__":
     unittest.main()
