@@ -166,7 +166,9 @@ fi
 # rename and the templating act on files outside it (git itself refuses to
 # stage "beyond a symbolic link", but only after the writes).
 for rel_dir in .agentile .agentile/coverage .agentile/sprints .agentile/sprints/active \
-               .agentile/sprints/active/YYYY-XX-XX-sprint-0-bootstrap .claude; do
+               .agentile/sprints/active/YYYY-XX-XX-sprint-0-bootstrap .claude .agentile/INDEX \
+               .agentile/INDEX/INDEX_CHRONOLOGICAL.md .agentile/INDEX/INDEX_BY_CATEGORY.md \
+               .agentile/INDEX/INDEX_RAW.tsv; do
   if [[ -L "$PROJECT_ROOT/$rel_dir" ]]; then
     echo "ERROR: $rel_dir is a symlink; bootstrap writes only inside the checkout. Refusing." >&2
     exit 1
@@ -226,8 +228,10 @@ target_present() {
     || git -C "$PROJECT_ROOT" cat-file -e "HEAD:$1" 2>/dev/null
 }
 
-# Edit a file in place through a fresh temporary file (never a fixed
-# `<file>.bak`, which may be the adopter's own), keeping its inode and mode.
+# Edit a file through a fresh temporary file (never a fixed `<file>.bak`,
+# which may be the adopter's own) and rename it over the original. The rename
+# replaces the directory entry, so a hard link elsewhere keeps its content;
+# `cp -p` first gives the temp file the original's mode.
 sed_in_place() {
   local file="${!#}" tmp
   if [[ -L "$file" || ! -f "$file" ]]; then
@@ -235,13 +239,11 @@ sed_in_place() {
     return 1
   fi
   tmp="$(mktemp "${file}.agentile-XXXXXX")"
-  if sed "${@:1:$#-1}" "$file" > "$tmp"; then
-    cat "$tmp" > "$file"
-    rm -f "$tmp"
-  else
-    rm -f "$tmp"
-    return 1
+  if cp -p "$file" "$tmp" && sed "${@:1:$#-1}" "$file" > "$tmp" && mv -f "$tmp" "$file"; then
+    return 0
   fi
+  rm -f "$tmp"
+  return 1
 }
 
 # Every path bootstrap hands to git as a pathspec is a concrete file name,
@@ -331,7 +333,7 @@ fi
 
 # Also seed .claude/settings.json from template. It is local configuration
 # (gitignored in the skeleton) and is never staged or committed by bootstrap.
-if [[ ! -f "$PROJECT_ROOT/.claude/settings.json" ]] && [[ -f "$PROJECT_ROOT/.claude/settings.json.template" ]]; then
+if ! target_present ".claude/settings.json" && [[ -f "$PROJECT_ROOT/.claude/settings.json.template" ]]; then
   cp "$PROJECT_ROOT/.claude/settings.json.template" "$PROJECT_ROOT/.claude/settings.json"
   echo "       Seeded .claude/settings.json from template (gitignored)."
 fi
@@ -368,7 +370,12 @@ if [[ -d "$placeholder_dir" ]]; then
       done < <(git -C "$PROJECT_ROOT" -c core.quotePath=false ls-tree -r -z HEAD -- "$old_rel")
     fi
     placeholder_busy=""
-    if [[ -L "$placeholder_dir/SPRINT.md" ]]; then
+    # assume-unchanged (lowercase tag) or skip-worktree (S) entries hide
+    # working-tree edits from git status.
+    hidden="$(git -C "$PROJECT_ROOT" ls-files -v -- "$old_rel" | grep -E '^([a-z]|S) ' || true)"
+    if [[ -n "$hidden" ]]; then
+      placeholder_busy="it has files marked assume-unchanged or skip-worktree"
+    elif [[ -L "$placeholder_dir/SPRINT.md" ]]; then
       placeholder_busy="its SPRINT.md is a symlink"
     elif [[ -n "$non_regular" ]]; then
       placeholder_busy="it holds a symlink or submodule ($non_regular)"
