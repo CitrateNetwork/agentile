@@ -145,6 +145,21 @@ class ParsedWorkflowCoverage(unittest.TestCase):
         self.assertEqual(len(unsafe_run_expressions(doc)), 2)
 
 
+class SkeletonSuiteList(unittest.TestCase):
+    def test_every_listed_skeleton_module_exists(self) -> None:
+        # The self-tests job names the skeleton's modules so an adopter's own
+        # tests/ never run there. A renamed or removed module would silently
+        # drop out of CI; a listed name must match a file beside this one.
+        doc = load_workflow((WORKFLOWS / "tripwires.yml").read_text(encoding="utf-8"))
+        steps = [st for st in _steps(doc["jobs"]["self-tests"])
+                 if "SKELETON_TESTS" in (st.get("env") or {})]
+        self.assertEqual(len(steps), 1, "self-tests job must name SKELETON_TESTS once")
+        listed = str(steps[0]["env"]["SKELETON_TESTS"]).split()
+        here = Path(__file__).resolve().parent
+        self.assertIn(Path(__file__).name, listed)
+        self.assertEqual([n for n in listed if not (here / n).is_file()], [])
+
+
 GUARD = '[[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]'
 
 

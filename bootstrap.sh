@@ -287,34 +287,50 @@ placeholder_dir="$AGENTILE/sprints/active/YYYY-XX-XX-sprint-0-bootstrap"
 if [[ -d "$placeholder_dir" ]]; then
   new_dir="$AGENTILE/sprints/active/${DAY_ZERO_DATE}-sprint-0-bootstrap"
   if [[ ! -e "$new_dir" ]]; then
-    echo "[5/9] Renaming Sprint 0 placeholder to ${DAY_ZERO_DATE}-sprint-0-bootstrap ..."
     old_rel=".agentile/sprints/active/YYYY-XX-XX-sprint-0-bootstrap"
     new_rel=".agentile/sprints/active/${DAY_ZERO_DATE}-sprint-0-bootstrap"
-    # The tracked files the rename moves (old and new path of each). The
-    # directory moves on disk as a whole, but only these belong in the
-    # commit: a note the adopter kept beside SPRINT.md stays theirs.
-    renamed_tracked=()
-    while IFS= read -r tracked_path; do
-      [[ -n "$tracked_path" ]] && renamed_tracked+=("${tracked_path#"$old_rel"/}")
-    done < <(git -C "$PROJECT_ROOT" ls-files -- "$old_rel")
-    git -C "$PROJECT_ROOT" mv \
-      ".agentile/sprints/active/YYYY-XX-XX-sprint-0-bootstrap" \
-      ".agentile/sprints/active/${DAY_ZERO_DATE}-sprint-0-bootstrap" 2>/dev/null \
-      || mv "$placeholder_dir" "$new_dir"
-    # Flip status: template -> active in the SPRINT.md frontmatter.
-    sprint_md="$new_dir/SPRINT.md"
-    if [[ -f "$sprint_md" ]]; then
-      sed -i.bak 's/^status: template$/status: active/' "$sprint_md"
-      sed -i.bak "s/| \*\*Start Date\*\* | YYYY-MM-DD |/| **Start Date** | ${DAY_ZERO_DATE} |/" "$sprint_md"
-      rm -f "$sprint_md.bak"
+    # The rename moves the whole directory. It runs only when the placeholder
+    # holds nothing of the adopter's: no staged or unstaged change to a
+    # tracked file, no newly staged file, and (when it is tracked) no
+    # untracked file. Otherwise the adopter's files would move, or be
+    # committed, with it; bootstrap leaves the placeholder for them.
+    head_tracked=()
+    if git -C "$PROJECT_ROOT" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+      while IFS= read -r -d '' tracked_path; do
+        head_tracked+=("${tracked_path#"$old_rel"/}")
+      done < <(git -C "$PROJECT_ROOT" -c core.quotePath=false ls-tree -r -z --name-only HEAD -- "$old_rel")
     fi
-    if [[ "${#renamed_tracked[@]}" -eq 0 ]]; then
-      renamed_tracked=("SPRINT.md")  # untracked placeholder (plain-mv fallback)
+    placeholder_busy=""
+    if [[ -n "$(git -C "$PROJECT_ROOT" status --porcelain --untracked-files=no -- "$old_rel")" ]]; then
+      placeholder_busy="it has staged or uncommitted changes"
+    elif [[ "${#head_tracked[@]}" -gt 0 ]] \
+         && [[ -n "$(git -C "$PROJECT_ROOT" ls-files --others -- "$old_rel")" ]]; then
+      placeholder_busy="it holds files that are not part of the skeleton's commit"
     fi
-    for tracked_name in "${renamed_tracked[@]}"; do
-      record_path "$old_rel/$tracked_name"
-      record_path "$new_rel/$tracked_name"
-    done
+    if [[ -n "$placeholder_busy" ]]; then
+      echo "[5/9] $old_rel: $placeholder_busy;"
+      echo "       leaving the Sprint 0 placeholder in place. Rename it to"
+      echo "       ${DAY_ZERO_DATE}-sprint-0-bootstrap yourself once those files are sorted."
+    else
+      echo "[5/9] Renaming Sprint 0 placeholder to ${DAY_ZERO_DATE}-sprint-0-bootstrap ..."
+      if [[ "${#head_tracked[@]}" -gt 0 ]]; then
+        git -C "$PROJECT_ROOT" mv -- "$old_rel" "$new_rel"
+      else
+        mv "$placeholder_dir" "$new_dir"  # untracked placeholder (copy-in adoption)
+      fi
+      # Flip status: template -> active in the SPRINT.md frontmatter.
+      sprint_md="$new_dir/SPRINT.md"
+      if [[ -f "$sprint_md" ]]; then
+        sed -i.bak 's/^status: template$/status: active/' "$sprint_md"
+        sed -i.bak "s/| \*\*Start Date\*\* | YYYY-MM-DD |/| **Start Date** | ${DAY_ZERO_DATE} |/" "$sprint_md"
+        rm -f "$sprint_md.bak"
+        record_path "$new_rel/SPRINT.md"
+      fi
+      for tracked_name in ${head_tracked[@]+"${head_tracked[@]}"}; do
+        record_path "$old_rel/$tracked_name"
+        record_path "$new_rel/$tracked_name"
+      done
+    fi
   fi
 else
   echo "[5/9] No Sprint 0 placeholder to rename."

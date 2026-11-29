@@ -57,9 +57,19 @@ cp /path/to/agentile-clone/.gitignore   ./.gitignore.agentile   # don't clobber 
 ```
 
 Bootstrap commits only the files it generates, so commit the copied
-framework yourself (before or after running it), for example
-`git add .agentile .claude scripts .github bootstrap.sh && git commit`.
-Review what that stages first: bootstrap never stages your tree for you.
+framework yourself. First merge `.gitignore.agentile` into your
+`.gitignore` (at least `.claude/settings.json`, which bootstrap seeds as
+local configuration). Then stage and commit the copied paths by name, which
+leaves anything else you had staged alone:
+
+```bash
+git status --short -- .agentile .claude scripts .github bootstrap.sh   # review first
+git add -- .agentile .claude scripts .github bootstrap.sh
+git commit --only -m "chore: add the agentile framework" -- .agentile .claude scripts .github bootstrap.sh
+```
+
+If those directories already held files of your own, name the copied files
+instead of the directories.
 
 ### Option C: git subtree
 

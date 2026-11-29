@@ -57,20 +57,34 @@ jobs:
         with:
           python-version: '3.11'
 
-      # The workflow hygiene tests parse the workflows as YAML.
-      - name: Install PyYAML (pinned)
-        run: python -m pip install "pyyaml==6.0.3"
-
       # The skeleton's own regression suite (fail-closed grader, ratchet
-      # vacuity, bootstrap staging, hook portability, workflow hygiene).
-      # Skipped cleanly in a project that removed tests/.
-      - name: Run tests/
+      # vacuity, bootstrap staging, workflow hygiene), named file by file so
+      # an adopting project's own tests/ never run here without their
+      # dependencies. Add a new skeleton test module to SKELETON_TESTS.
+      # Skipped cleanly when none of them is present.
+      - name: Run the skeleton regression tests
+        env:
+          SKELETON_TESTS: >-
+            test_baseline_ref.py
+            test_bootstrap_staging.py
+            test_claim_grade_fail_closed.py
+            test_medlow_remediation.py
+            test_ratchet_vacuity.py
+            test_workflow_hygiene.py
         run: |
-          if [ -d tests ]; then
-            python -m unittest discover -s tests -p 'test_*.py' -v
-          else
-            echo "no tests/ directory; nothing to run"
+          present=()
+          for t in $SKELETON_TESTS; do
+            if [ -f "tests/$t" ]; then present+=("$t"); fi
+          done
+          if [ "${#present[@]}" -eq 0 ]; then
+            echo "no skeleton regression tests present; nothing to run"
+            exit 0
           fi
+          # The workflow hygiene tests parse the workflows as YAML.
+          python -m pip install "pyyaml==6.0.3"
+          for t in "${present[@]}"; do
+            python -m unittest discover -s tests -p "$t" -v
+          done
 
   semgrep:
     name: Semgrep tripwires (AST-grade)
