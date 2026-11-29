@@ -93,6 +93,11 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
             self.assertIn(rel, changed)
         self.assertTrue(any(p.startswith(".agentile/sprints/active/") and
                             "YYYY-XX-XX" not in p for p in changed), changed)
+        # The whole rename lands in the commit: the placeholder is gone from
+        # HEAD and nothing bootstrap wrote is left staged behind it.
+        self.assertFalse(any("YYYY-XX-XX" in p for p in self._committed()),
+                         "the Sprint 0 placeholder is still in HEAD")
+        self.assertEqual(self._staged(), set(), "bootstrap left changes staged")
 
     def _committed(self) -> set:
         return set(_git(self.proj, "ls-tree", "-r", "--name-only", "HEAD",

@@ -199,6 +199,12 @@ ESC_LANGUAGES="$(sed_escape "$LANGUAGES")"
 ESC_LICENSE_KIND="$(sed_escape "$LICENSE_KIND")"
 ESC_SKELETON_VERSION="$(sed_escape "$SKELETON_VERSION")"
 
+# Paths this run writes, relative to PROJECT_ROOT. Step 9 stages and commits
+# exactly these. A file that already existed is left in place and is NOT
+# recorded: it belongs to the adopter (it may hold private notes).
+bootstrap_paths=()
+record_path() { bootstrap_paths+=("$1"); }
+
 # ---------------------------------------------------------------------
 # Step 2: CONFIG.md
 # ---------------------------------------------------------------------
@@ -215,6 +221,7 @@ if [[ ! -f "$AGENTILE/CONFIG.md" ]]; then
       -e "s/<LICENSE>/${ESC_LICENSE_KIND}/g" \
       "$AGENTILE/CONFIG.md"
     rm -f "$AGENTILE/CONFIG.md.bak"
+    record_path ".agentile/CONFIG.md"
     echo "       Edit .agentile/CONFIG.md to fill in remaining placeholders."
   else
     echo "       (CONFIG.md.template not found; skipping)"
@@ -236,6 +243,7 @@ if [[ ! -f "$AGENTILE/PRODUCT_SPEC.md" ]]; then
       -e "s/<PROJECT_DESCRIPTION>/${ESC_PROJECT_DESC}/g" \
       "$AGENTILE/PRODUCT_SPEC.md"
     rm -f "$AGENTILE/PRODUCT_SPEC.md.bak"
+    record_path ".agentile/PRODUCT_SPEC.md"
     echo "       Edit .agentile/PRODUCT_SPEC.md to define the finished product."
   fi
 else
@@ -257,6 +265,7 @@ if [[ ! -f "$PROJECT_ROOT/CLAUDE.md" ]] && [[ -f "$PROJECT_ROOT/.claude/CLAUDE.m
     -e "s/<AGENTILE_VERSION>/${ESC_SKELETON_VERSION}/g" \
     "$PROJECT_ROOT/CLAUDE.md"
   rm -f "$PROJECT_ROOT/CLAUDE.md.bak"
+  record_path "CLAUDE.md"
 elif [[ -f "$PROJECT_ROOT/CLAUDE.md" ]]; then
   echo "[4/9] CLAUDE.md already exists; leaving in place."
 else
@@ -264,10 +273,9 @@ else
 fi
 
 # Also seed .claude/settings.json from template (gitignored target).
-seeded_settings=0
 if [[ ! -f "$PROJECT_ROOT/.claude/settings.json" ]] && [[ -f "$PROJECT_ROOT/.claude/settings.json.template" ]]; then
   cp "$PROJECT_ROOT/.claude/settings.json.template" "$PROJECT_ROOT/.claude/settings.json"
-  seeded_settings=1
+  record_path ".claude/settings.json"
   echo "       Seeded .claude/settings.json from template (gitignored)."
 fi
 
@@ -276,7 +284,6 @@ fi
 # ---------------------------------------------------------------------
 
 placeholder_dir="$AGENTILE/sprints/active/YYYY-XX-XX-sprint-0-bootstrap"
-sprint_rel=""
 if [[ -d "$placeholder_dir" ]]; then
   new_dir="$AGENTILE/sprints/active/${DAY_ZERO_DATE}-sprint-0-bootstrap"
   if [[ ! -e "$new_dir" ]]; then
@@ -292,7 +299,9 @@ if [[ -d "$placeholder_dir" ]]; then
       sed -i.bak "s/| \*\*Start Date\*\* | YYYY-MM-DD |/| **Start Date** | ${DAY_ZERO_DATE} |/" "$sprint_md"
       rm -f "$sprint_md.bak"
     fi
-    sprint_rel=".agentile/sprints/active/${DAY_ZERO_DATE}-sprint-0-bootstrap"
+    record_path ".agentile/sprints/active/${DAY_ZERO_DATE}-sprint-0-bootstrap"
+    # The placeholder's removal (covers the plain-mv fallback).
+    record_path ".agentile/sprints/active/YYYY-XX-XX-sprint-0-bootstrap"
   fi
 else
   echo "[5/9] No Sprint 0 placeholder to rename."
@@ -313,6 +322,7 @@ if [[ ! -f "$baseline_md" ]] && [[ -f "$AGENTILE/coverage/BASELINE.md.template" 
     -e "s/<full git hash>/${DAY_ZERO_COMMIT}/g" \
     "$baseline_md"
   rm -f "$baseline_md.bak"
+  record_path ".agentile/coverage/BASELINE.md"
 fi
 
 if [[ ! -f "$baseline_json" ]] && [[ -f "$AGENTILE/coverage/baseline.json.template" ]]; then
@@ -333,6 +343,7 @@ for sub in data.values():
         sub.pop("_examples", None)
 open(dst, "w").write(json.dumps(data, indent=2) + "\n")
 PYEOF
+  record_path ".agentile/coverage/baseline.json"
   echo "       Test command not yet recorded — set baseline.tests.command and"
   echo "       re-run scripts/ci/check_test_ratchet.py to capture day-zero count."
 fi
@@ -381,6 +392,7 @@ fi
 if [[ -x "$PROJECT_ROOT/scripts/index/build_agentile_index.py" ]]; then
   echo "[8/9] Building .agentile/INDEX/ ..."
   "$PROJECT_ROOT/scripts/index/build_agentile_index.py" >/dev/null
+  record_path ".agentile/INDEX"
   echo "       Done. See .agentile/INDEX/INDEX_CHRONOLOGICAL.md."
 else
   echo "[8/9] Indexer not found; skipping."
@@ -391,50 +403,49 @@ fi
 # ---------------------------------------------------------------------
 
 echo "[9/9] Staging bootstrap changes ..."
-# Stage only the paths this script creates or updates. Never stage the
-# adopter's whole tree: it may hold credentials or other local files.
-stage_bootstrap_path() {
-  local rel_path="$1"
-  if [[ -e "$PROJECT_ROOT/$rel_path" || -L "$PROJECT_ROOT/$rel_path" ]]; then
-    git -C "$PROJECT_ROOT" add -A -- "$rel_path" || echo "       WARNING: could not stage $rel_path" >&2
+# Stage and commit only the paths this run wrote (bootstrap_paths). Never
+# stage the adopter's whole tree, and never commit their index: anything they
+# staged before running bootstrap stays staged and out of this commit.
+staged_paths=()
+for rel_path in ${bootstrap_paths[@]+"${bootstrap_paths[@]}"}; do
+  # `git add -A -- <path>` also records a deletion (the Sprint 0 placeholder).
+  # An ignored path (e.g. the regenerable .agentile/INDEX/*) adds nothing.
+  # A path `git mv` already removed matches nothing on disk, so add fails;
+  # its staged deletion still belongs in the commit.
+  if ! git -C "$PROJECT_ROOT" add -A -- "$rel_path" 2>/dev/null; then
+    if [[ -e "$PROJECT_ROOT/$rel_path" ]] && ! git -C "$PROJECT_ROOT" check-ignore -q -- "$rel_path"; then
+      echo "       WARNING: could not stage $rel_path" >&2
+    fi
   fi
-}
-stage_bootstrap_path ".agentile/CONFIG.md"
-stage_bootstrap_path ".agentile/PRODUCT_SPEC.md"
-stage_bootstrap_path ".agentile/coverage/BASELINE.md"
-stage_bootstrap_path ".agentile/coverage/baseline.json"
-stage_bootstrap_path ".agentile/INDEX"
-stage_bootstrap_path "CLAUDE.md"
-if [[ "$seeded_settings" -eq 1 ]]; then
-  stage_bootstrap_path ".claude/settings.json"
-fi
-if [[ -n "$sprint_rel" ]]; then
-  stage_bootstrap_path "$sprint_rel"
-  # Record the placeholder's removal too (covers the plain-mv fallback).
-  git -C "$PROJECT_ROOT" add -A -- ".agentile/sprints/active/YYYY-XX-XX-sprint-0-bootstrap" 2>/dev/null || true
-fi
-if [[ -z "$(git -C "$PROJECT_ROOT" diff --cached --name-only 2>/dev/null)" ]]; then
+  if [[ -n "$(git -C "$PROJECT_ROOT" diff --cached --name-only -- "$rel_path")" ]]; then
+    staged_paths+=("$rel_path")
+  fi
+done
+if [[ "${#staged_paths[@]}" -eq 0 ]]; then
   echo "       Nothing to commit."
 else
   if confirm "Commit the bootstrap now?"; then
     # Report the ACTUAL git-commit exit status. A failing commit hook
     # (e.g. a pre-commit that rejects the change) must not be masked by a
     # cheerful "Bootstrap complete." at the end — surface it here.
-    if git -C "$PROJECT_ROOT" commit -m "chore: bootstrap from agentile-skeleton ${SKELETON_VERSION}
+    # `--only -- <paths>` commits these paths and nothing else in the index.
+    if git -C "$PROJECT_ROOT" commit --only -m "chore: bootstrap from agentile-skeleton ${SKELETON_VERSION}
 
 - Project: ${PROJECT_NAME}
 - License: ${LICENSE_KIND}
 - Languages: ${LANGUAGES}
 - Day zero: ${DAY_ZERO_DATE} @ ${DAY_ZERO_COMMIT:0:8}
-" >/dev/null; then
+" -- "${staged_paths[@]}" >/dev/null; then
       echo "       Committed."
     else
       echo "       ERROR: 'git commit' failed (exit $?). Bootstrap changes remain STAGED." >&2
-      echo "       Resolve the failure (often a commit hook) and commit manually." >&2
+      echo "       Resolve the failure (often a commit hook) and commit manually:" >&2
+      echo "         git commit --only -- ${staged_paths[*]}" >&2
       exit 1
     fi
   else
-    echo "       Skipped commit. Review staged changes and commit manually."
+    echo "       Skipped commit. Bootstrap's changes are staged; commit them with:"
+    echo "         git commit --only -- ${staged_paths[*]}"
   fi
 fi
 
