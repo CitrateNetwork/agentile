@@ -1,0 +1,4 @@
+Marker: this tests/ directory holds the agentile skeleton's regression suite.
+The tripwires self-tests job runs the modules it lists in SKELETON_TESTS only
+when this file is present. Remove this file if you replace tests/ with your
+project's own suite.

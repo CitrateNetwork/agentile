@@ -218,6 +218,10 @@ target_present() {
 # `<file>.bak`, which may be the adopter's own), keeping its inode and mode.
 sed_in_place() {
   local file="${!#}" tmp
+  if [[ -L "$file" || ! -f "$file" ]]; then
+    echo "ERROR: refusing to rewrite $file: not a regular file" >&2
+    return 1
+  fi
   tmp="$(mktemp "${file}.agentile-XXXXXX")"
   if sed "${@:1:$#-1}" "$file" > "$tmp"; then
     cat "$tmp" > "$file"
@@ -336,13 +340,25 @@ if [[ -d "$placeholder_dir" ]]; then
     # untracked file. Otherwise the adopter's files would move, or be
     # committed, with it; bootstrap leaves the placeholder for them.
     head_tracked=()
+    non_regular=""
     if git -C "$PROJECT_ROOT" rev-parse -q --verify HEAD >/dev/null 2>&1; then
-      while IFS= read -r -d '' tracked_path; do
-        head_tracked+=("${tracked_path#"$old_rel"/}")
-      done < <(git -C "$PROJECT_ROOT" -c core.quotePath=false ls-tree -r -z --name-only HEAD -- "$old_rel")
+      # `<mode> <type> <oid>\t<path>`; only regular files (100644/100755)
+      # are moved and rewritten. A symlink (120000) or submodule (160000)
+      # would be written through, or need .gitmodules edits bootstrap does
+      # not make.
+      while IFS= read -r -d '' tracked_entry; do
+        tracked_mode="${tracked_entry%% *}"
+        tracked_path="${tracked_entry#*$'\t'}"
+        case "$tracked_mode" in
+          100644|100755) head_tracked+=("${tracked_path#"$old_rel"/}") ;;
+          *) non_regular="$tracked_path" ;;
+        esac
+      done < <(git -C "$PROJECT_ROOT" -c core.quotePath=false ls-tree -r -z HEAD -- "$old_rel")
     fi
     placeholder_busy=""
-    if [[ -n "$(git -C "$PROJECT_ROOT" status --porcelain --untracked-files=no -- "$old_rel")" ]]; then
+    if [[ -n "$non_regular" ]]; then
+      placeholder_busy="it holds a symlink or submodule ($non_regular)"
+    elif [[ -n "$(git -C "$PROJECT_ROOT" status --porcelain --untracked-files=no -- "$old_rel")" ]]; then
       placeholder_busy="it has staged or uncommitted changes"
     elif [[ -n "$(git -C "$PROJECT_ROOT" ls-files -- "$new_rel")" ]] \
          || { git -C "$PROJECT_ROOT" rev-parse -q --verify HEAD >/dev/null 2>&1 \

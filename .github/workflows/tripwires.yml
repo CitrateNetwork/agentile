@@ -78,20 +78,23 @@ jobs:
             test_ratchet_vacuity.py
             test_workflow_hygiene.py
         run: |
-          present=()
-          for t in $SKELETON_TESTS; do
-            if [ -f "tests/$t" ]; then present+=("$t"); fi
-          done
-          if [ "${#present[@]}" -eq 0 ]; then
+          # The skeleton suite ships tests/.agentile-skeleton-suite. Without
+          # it (an adopter that did not copy tests/, or whose own modules
+          # happen to share a name) nothing here runs.
+          if [ ! -f tests/.agentile-skeleton-suite ]; then
             if [ "$SUITE_REQUIRED" = "true" ]; then
               echo "the skeleton regression suite is missing from tests/" >&2
               exit 1
             fi
-            echo "no skeleton regression tests present; nothing to run"
+            echo "no skeleton regression suite present; nothing to run"
             exit 0
           fi
-          # Part of the suite is here, so all of it must be: a renamed or
-          # unlisted module (the hygiene checks included) fails, not skips.
+          present=()
+          for t in $SKELETON_TESTS; do
+            if [ -f "tests/$t" ]; then present+=("$t"); fi
+          done
+          # The suite is here, so all of it must be: a renamed or unlisted
+          # module (the hygiene checks included) fails, not skips.
           for t in $SKELETON_TESTS; do
             if [ ! -f "tests/$t" ]; then
               echo "skeleton test tests/$t is listed but missing" >&2
