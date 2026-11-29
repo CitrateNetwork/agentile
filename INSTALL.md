@@ -63,13 +63,13 @@ local configuration). Then stage and commit the copied paths by name, which
 leaves anything else you had staged alone:
 
 ```bash
-git status --short -- .agentile .claude scripts .github bootstrap.sh   # review first
-git add -- .agentile .claude scripts .github bootstrap.sh
-git commit --only -m "chore: add the agentile framework" -- .agentile .claude scripts .github bootstrap.sh
+git status --short -- .gitignore .agentile .claude scripts .github bootstrap.sh   # review first
+git add -- .gitignore .agentile .claude scripts .github bootstrap.sh
+git commit --only -m "chore: add the agentile framework" -- .gitignore .agentile .claude scripts .github bootstrap.sh
 ```
 
-If those directories already held files of your own, name the copied files
-instead of the directories.
+If those directories (or `.gitignore`) already held changes of your own,
+name the copied files instead, and commit your `.gitignore` merge on its own.
 
 ### Option C: git subtree
 

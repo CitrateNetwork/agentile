@@ -170,27 +170,29 @@ GUARD = '[[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]'
 
 
 def pr_number_guard_problems(run: str) -> list:
-    """The first use of $PR_NUMBER must be the numeric check, and the check
-    must stop the step (`exit` with a non-zero status) before anything else."""
-    first = run.find("$PR_NUMBER")
-    if first == -1:
-        return []
+    """The first use of $PR_NUMBER must open the numeric guard, and the guard
+    body must be: optional `echo ... >&2` lines, then `exit N` (N > 0) as its
+    last line, then `fi`. No else/elif, no other command, so invalid input
+    always stops the step before anything consumes it."""
     lines = run.splitlines()
-    for i, line in enumerate(lines):
-        if "$PR_NUMBER" in line:
-            break
-    head = lines[i].strip()
-    if not (head.startswith("if " + GUARD) and head.endswith("then")):
+    first = next((i for i, line in enumerate(lines) if "$PR_NUMBER" in line), None)
+    if first is None:
+        return []
+    head = lines[first].strip()
+    if head != "if " + GUARD + "; then":
         return [f"first use of $PR_NUMBER is not the guard: {head!r}"]
     body = []
-    for line in lines[i + 1:]:
+    for line in lines[first + 1:]:
         if line.strip() == "fi":
             break
         body.append(line.strip())
     else:
         return ["guard has no closing fi"]
-    if not any(re.fullmatch(r"exit [1-9][0-9]*", b) for b in body):
-        return ["guard does not exit non-zero"]
+    if not body or not re.fullmatch(r"exit [1-9][0-9]*", body[-1]):
+        return ["guard does not end in a non-zero exit"]
+    others = [b for b in body[:-1] if not re.fullmatch(r'echo "[^"`$]*(\$PR_NUMBER[^"`$]*)?" >&2', b)]
+    if others:
+        return [f"guard runs something other than an echo to stderr before exiting: {others}"]
     return []
 
 

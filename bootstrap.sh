@@ -204,12 +204,19 @@ ESC_SKELETON_VERSION="$(sed_escape "$SKELETON_VERSION")"
 # recorded: it belongs to the adopter (it may hold private notes).
 bootstrap_paths=()
 record_path() { bootstrap_paths+=("$1"); }
+# A target is the adopter's when it exists on disk OR has an index entry
+# (staged, even if its working copy was removed): bootstrap never writes over
+# either.
+target_present() {
+  [[ -e "$PROJECT_ROOT/$1" ]] \
+    || git -C "$PROJECT_ROOT" ls-files --error-unmatch -- "$1" >/dev/null 2>&1
+}
 
 # ---------------------------------------------------------------------
 # Step 2: CONFIG.md
 # ---------------------------------------------------------------------
 
-if [[ ! -f "$AGENTILE/CONFIG.md" ]]; then
+if ! target_present ".agentile/CONFIG.md"; then
   echo "[2/9] Seeding .agentile/CONFIG.md from template ..."
   if [[ -f "$AGENTILE/CONFIG.md.template" ]]; then
     cp "$AGENTILE/CONFIG.md.template" "$AGENTILE/CONFIG.md"
@@ -234,7 +241,7 @@ fi
 # Step 3: PRODUCT_SPEC.md
 # ---------------------------------------------------------------------
 
-if [[ ! -f "$AGENTILE/PRODUCT_SPEC.md" ]]; then
+if ! target_present ".agentile/PRODUCT_SPEC.md"; then
   echo "[3/9] Seeding .agentile/PRODUCT_SPEC.md from template ..."
   if [[ -f "$AGENTILE/PRODUCT_SPEC.md.template" ]]; then
     cp "$AGENTILE/PRODUCT_SPEC.md.template" "$AGENTILE/PRODUCT_SPEC.md"
@@ -254,7 +261,7 @@ fi
 # Step 4: CLAUDE.md
 # ---------------------------------------------------------------------
 
-if [[ ! -f "$PROJECT_ROOT/CLAUDE.md" ]] && [[ -f "$PROJECT_ROOT/.claude/CLAUDE.md.template" ]]; then
+if ! target_present "CLAUDE.md" && [[ -f "$PROJECT_ROOT/.claude/CLAUDE.md.template" ]]; then
   echo "[4/9] Generating CLAUDE.md from .claude/CLAUDE.md.template ..."
   cp "$PROJECT_ROOT/.claude/CLAUDE.md.template" "$PROJECT_ROOT/CLAUDE.md"
   sed -i.bak \
@@ -266,7 +273,7 @@ if [[ ! -f "$PROJECT_ROOT/CLAUDE.md" ]] && [[ -f "$PROJECT_ROOT/.claude/CLAUDE.m
     "$PROJECT_ROOT/CLAUDE.md"
   rm -f "$PROJECT_ROOT/CLAUDE.md.bak"
   record_path "CLAUDE.md"
-elif [[ -f "$PROJECT_ROOT/CLAUDE.md" ]]; then
+elif target_present "CLAUDE.md"; then
   echo "[4/9] CLAUDE.md already exists; leaving in place."
 else
   echo "[4/9] No .claude/CLAUDE.md.template found; skipping."
@@ -306,6 +313,14 @@ if [[ -d "$placeholder_dir" ]]; then
     elif [[ "${#head_tracked[@]}" -gt 0 ]] \
          && [[ -n "$(git -C "$PROJECT_ROOT" ls-files --others -- "$old_rel")" ]]; then
       placeholder_busy="it holds files that are not part of the skeleton's commit"
+    else
+      # Every destination must be committable: the adopter's ignore rules win.
+      for tracked_name in ${head_tracked[@]+"${head_tracked[@]}"} SPRINT.md; do
+        if git -C "$PROJECT_ROOT" check-ignore -q --no-index -- "$new_rel/$tracked_name"; then
+          placeholder_busy="the dated destination is gitignored here"
+          break
+        fi
+      done
     fi
     if [[ -n "$placeholder_busy" ]]; then
       echo "[5/9] $old_rel: $placeholder_busy;"
@@ -343,7 +358,7 @@ fi
 baseline_md="$AGENTILE/coverage/BASELINE.md"
 baseline_json="$AGENTILE/coverage/baseline.json"
 
-if [[ ! -f "$baseline_md" ]] && [[ -f "$AGENTILE/coverage/BASELINE.md.template" ]]; then
+if ! target_present ".agentile/coverage/BASELINE.md" && [[ -f "$AGENTILE/coverage/BASELINE.md.template" ]]; then
   echo "[6/9] Seeding .agentile/coverage/BASELINE.md from template ..."
   cp "$AGENTILE/coverage/BASELINE.md.template" "$baseline_md"
   sed -i.bak \
@@ -354,7 +369,7 @@ if [[ ! -f "$baseline_md" ]] && [[ -f "$AGENTILE/coverage/BASELINE.md.template" 
   record_path ".agentile/coverage/BASELINE.md"
 fi
 
-if [[ ! -f "$baseline_json" ]] && [[ -f "$AGENTILE/coverage/baseline.json.template" ]]; then
+if ! target_present ".agentile/coverage/baseline.json" && [[ -f "$AGENTILE/coverage/baseline.json.template" ]]; then
   echo "       Seeding .agentile/coverage/baseline.json from template ..."
   python3 - "$AGENTILE/coverage/baseline.json.template" "$baseline_json" \
     "$PROJECT_NAME" "$DAY_ZERO_COMMIT" "$DAY_ZERO_DATE" <<'PYEOF'
