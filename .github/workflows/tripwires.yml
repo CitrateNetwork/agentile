@@ -72,6 +72,7 @@ jobs:
           SUITE_REQUIRED: ${{ github.repository == 'CitrateNetwork/agentile' }}
           SKELETON_TESTS: >-
             test_baseline_ref.py
+            test_benchmark_harness.py
             test_bootstrap_staging.py
             test_claim_grade_fail_closed.py
             test_medlow_remediation.py
