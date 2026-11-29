@@ -209,9 +209,23 @@ record_path() { bootstrap_paths+=("$1"); }
 # either.
 # A path committed in HEAD counts too: its absence is a deletion of theirs.
 target_present() {
-  [[ -e "$PROJECT_ROOT/$1" ]] \
+  [[ -e "$PROJECT_ROOT/$1" || -L "$PROJECT_ROOT/$1" ]] \
     || git -C "$PROJECT_ROOT" ls-files --error-unmatch -- "$(lit "$1")" >/dev/null 2>&1 \
     || git -C "$PROJECT_ROOT" cat-file -e "HEAD:$1" 2>/dev/null
+}
+
+# Edit a file in place through a fresh temporary file (never a fixed
+# `<file>.bak`, which may be the adopter's own), keeping its inode and mode.
+sed_in_place() {
+  local file="${!#}" tmp
+  tmp="$(mktemp "${file}.agentile-XXXXXX")"
+  if sed "${@:1:$#-1}" "$file" > "$tmp"; then
+    cat "$tmp" > "$file"
+    rm -f "$tmp"
+  else
+    rm -f "$tmp"
+    return 1
+  fi
 }
 
 # Every path bootstrap hands to git as a pathspec is a concrete file name,
@@ -244,13 +258,12 @@ if ! target_present ".agentile/CONFIG.md"; then
   if [[ -f "$AGENTILE/CONFIG.md.template" ]]; then
     cp "$AGENTILE/CONFIG.md.template" "$AGENTILE/CONFIG.md"
     # Light substitution of obvious placeholders. The user fills in the rest.
-    sed -i.bak \
+    sed_in_place \
       -e "s/<PROJECT_NAME>/${ESC_PROJECT_NAME}/g" \
       -e "s/<PROJECT_DESCRIPTION>/${ESC_PROJECT_DESC}/g" \
       -e "s/<LANGUAGES>/${ESC_LANGUAGES}/g" \
       -e "s/<LICENSE>/${ESC_LICENSE_KIND}/g" \
       "$AGENTILE/CONFIG.md"
-    rm -f "$AGENTILE/CONFIG.md.bak"
     record_path ".agentile/CONFIG.md"
     echo "       Edit .agentile/CONFIG.md to fill in remaining placeholders."
   else
@@ -268,11 +281,10 @@ if ! target_present ".agentile/PRODUCT_SPEC.md"; then
   echo "[3/9] Seeding .agentile/PRODUCT_SPEC.md from template ..."
   if [[ -f "$AGENTILE/PRODUCT_SPEC.md.template" ]]; then
     cp "$AGENTILE/PRODUCT_SPEC.md.template" "$AGENTILE/PRODUCT_SPEC.md"
-    sed -i.bak \
+    sed_in_place \
       -e "s/<PROJECT_NAME>/${ESC_PROJECT_NAME}/g" \
       -e "s/<PROJECT_DESCRIPTION>/${ESC_PROJECT_DESC}/g" \
       "$AGENTILE/PRODUCT_SPEC.md"
-    rm -f "$AGENTILE/PRODUCT_SPEC.md.bak"
     record_path ".agentile/PRODUCT_SPEC.md"
     echo "       Edit .agentile/PRODUCT_SPEC.md to define the finished product."
   fi
@@ -287,14 +299,13 @@ fi
 if ! target_present "CLAUDE.md" && [[ -f "$PROJECT_ROOT/.claude/CLAUDE.md.template" ]]; then
   echo "[4/9] Generating CLAUDE.md from .claude/CLAUDE.md.template ..."
   cp "$PROJECT_ROOT/.claude/CLAUDE.md.template" "$PROJECT_ROOT/CLAUDE.md"
-  sed -i.bak \
+  sed_in_place \
     -e "s/<PROJECT_NAME>/${ESC_PROJECT_NAME}/g" \
     -e "s/<PROJECT_DESCRIPTION>/${ESC_PROJECT_DESC}/g" \
     -e "s/<LANGUAGES>/${ESC_LANGUAGES}/g" \
     -e "s/<LICENSE>/${ESC_LICENSE_KIND}/g" \
     -e "s/<AGENTILE_VERSION>/${ESC_SKELETON_VERSION}/g" \
     "$PROJECT_ROOT/CLAUDE.md"
-  rm -f "$PROJECT_ROOT/CLAUDE.md.bak"
   record_path "CLAUDE.md"
 elif target_present "CLAUDE.md"; then
   echo "[4/9] CLAUDE.md already exists; leaving in place."
@@ -363,9 +374,8 @@ if [[ -d "$placeholder_dir" ]]; then
       # Flip status: template -> active in the SPRINT.md frontmatter.
       sprint_md="$new_dir/SPRINT.md"
       if [[ -f "$sprint_md" ]]; then
-        sed -i.bak 's/^status: template$/status: active/' "$sprint_md"
-        sed -i.bak "s/| \*\*Start Date\*\* | YYYY-MM-DD |/| **Start Date** | ${DAY_ZERO_DATE} |/" "$sprint_md"
-        rm -f "$sprint_md.bak"
+        sed_in_place 's/^status: template$/status: active/' "$sprint_md"
+        sed_in_place "s/| \*\*Start Date\*\* | YYYY-MM-DD |/| **Start Date** | ${DAY_ZERO_DATE} |/" "$sprint_md"
         record_path "$new_rel/SPRINT.md"
       fi
       for tracked_name in ${head_tracked[@]+"${head_tracked[@]}"}; do
@@ -388,11 +398,10 @@ baseline_json="$AGENTILE/coverage/baseline.json"
 if ! target_present ".agentile/coverage/BASELINE.md" && [[ -f "$AGENTILE/coverage/BASELINE.md.template" ]]; then
   echo "[6/9] Seeding .agentile/coverage/BASELINE.md from template ..."
   cp "$AGENTILE/coverage/BASELINE.md.template" "$baseline_md"
-  sed -i.bak \
+  sed_in_place \
     -e "s/<PROJECT NAME>/${ESC_PROJECT_NAME}/g" \
     -e "s/<full git hash>/${DAY_ZERO_COMMIT}/g" \
     "$baseline_md"
-  rm -f "$baseline_md.bak"
   record_path ".agentile/coverage/BASELINE.md"
 fi
 

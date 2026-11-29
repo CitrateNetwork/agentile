@@ -180,13 +180,17 @@ class SkeletonSuiteList(unittest.TestCase):
 GUARD = '[[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]'
 
 
+# $PR_NUMBER, ${PR_NUMBER} or any ${PR_NUMBER...} expansion.
+PR_USE = re.compile(r"\$(PR_NUMBER\b|\{PR_NUMBER\b)")
+
+
 def pr_number_guard_problems(run: str) -> list:
     """The first use of $PR_NUMBER must open the numeric guard, and the guard
     body must be: optional `echo ... >&2` lines, then `exit N` (N > 0) as its
     last line, then `fi`. No else/elif, no other command, so invalid input
     always stops the step before anything consumes it."""
     lines = run.splitlines()
-    first = next((i for i, line in enumerate(lines) if "$PR_NUMBER" in line), None)
+    first = next((i for i, line in enumerate(lines) if PR_USE.search(line)), None)
     if first is None:
         return []
     head = lines[first].strip()
@@ -214,7 +218,7 @@ class ClaimGradePrNumber(unittest.TestCase):
         for _, job in _jobs(doc):
             for step in _steps(job):
                 run = str(step.get("run", ""))
-                if "$PR_NUMBER" in run:
+                if PR_USE.search(run):
                     users += 1
                     self.assertEqual(pr_number_guard_problems(run), [], step.get("name"))
         self.assertGreater(users, 0)
