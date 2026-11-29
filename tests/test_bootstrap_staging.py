@@ -230,6 +230,28 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
         self.assertEqual(_git(self.proj, "rev-parse", "HEAD", env=self.env).strip(), head,
                          "bootstrap committed a subset after a staging error")
 
+    def test_a_staged_target_missing_from_disk_is_left_alone(self) -> None:
+        # The adopter staged their own CLAUDE.md and then removed the working
+        # copy. Bootstrap must not regenerate it over their staged version.
+        (self.proj / "CLAUDE.md").write_text("adopter's staged CLAUDE.md\n")
+        _git(self.proj, "add", "--", "CLAUDE.md", env=self.env)
+        (self.proj / "CLAUDE.md").unlink()
+        r = self._run_bootstrap()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("CLAUDE.md", self._committed())
+        self.assertEqual(_git(self.proj, "show", ":CLAUDE.md", env=self.env),
+                         "adopter's staged CLAUDE.md\n", "the staged CLAUDE.md was replaced")
+        self.assertFalse((self.proj / "CLAUDE.md").exists(), "CLAUDE.md was regenerated")
+
+    def test_an_ignored_rename_destination_skips_the_rename(self) -> None:
+        exclude = self.proj / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        with exclude.open("a") as fh:
+            fh.write(".agentile/sprints/active/2*-sprint-0-bootstrap/\n")
+        r = self._run_bootstrap()
+        self._assert_rename_skipped(r)
+        self.assertFalse([p for p in self._staged() if "sprint-0-bootstrap" in p])
+
 
 if __name__ == "__main__":
     unittest.main()

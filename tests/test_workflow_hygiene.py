@@ -158,6 +158,12 @@ class SkeletonSuiteList(unittest.TestCase):
         here = Path(__file__).resolve().parent
         self.assertIn(Path(__file__).name, listed)
         self.assertEqual([n for n in listed if not (here / n).is_file()], [])
+        # In the pristine skeleton (bootstrap has not generated CONFIG.md),
+        # every test module here is a skeleton module and must be listed. An
+        # adopting project's own modules are not, so the check stops there.
+        if not (here.parent / ".agentile" / "CONFIG.md").exists():
+            present = sorted(p.name for p in here.glob("test_*.py"))
+            self.assertEqual(sorted(listed), present, "SKELETON_TESTS and tests/ disagree")
 
 
 GUARD = '[[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]'
@@ -204,6 +210,9 @@ class ClaimGradePrNumber(unittest.TestCase):
         for run in (
             'if ' + GUARD + '; then\n  echo bad\nfi\n./x --pr "$PR_NUMBER"\n',
             'if ' + GUARD + '; then\n  exit 0\nfi\n./x --pr "$PR_NUMBER"\n',
+            'if ' + GUARD + '; then\n  ./x --pr "$PR_NUMBER"\n  exit 1\nfi\n',
+            'if ' + GUARD + '; then\n  echo ok\nelse\n  exit 1\nfi\n./x --pr "$PR_NUMBER"\n',
+            'if ' + GUARD + '; then\n  exit 1\n  echo never\nfi\n',
             './x --pr "$PR_NUMBER"\n',
         ):
             self.assertTrue(pr_number_guard_problems(run), run)
