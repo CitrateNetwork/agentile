@@ -292,7 +292,7 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
         _git(self.proj, "config", "filter.boom.required", "true", env=self.env)
         r = self._run_bootstrap()
         self.assertNotEqual(r.returncode, 0)
-        commit_lines = [l.strip() for l in r.stderr.splitlines() if l.strip().startswith("git commit --only")]
+        commit_lines = [l.strip() for l in r.stderr.splitlines() if l.strip().startswith("git --literal-pathspecs commit --only")]
         self.assertEqual(len(commit_lines), 1, r.stderr)
         argv = shlex.split(commit_lines[0])
         self.assertIn("CLAUDE.md", argv)

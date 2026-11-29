@@ -23,6 +23,10 @@
 
 set -euo pipefail
 
+# Every path bootstrap hands to git is a concrete file name, never a pattern:
+# a name such as `a*.md` must match only itself.
+export GIT_LITERAL_PATHSPECS=1
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
@@ -332,7 +336,7 @@ if [[ -d "$placeholder_dir" ]]; then
     else
       # Every destination must be committable: the adopter's ignore rules win.
       for tracked_name in ${head_tracked[@]+"${head_tracked[@]}"} SPRINT.md; do
-        if git -C "$PROJECT_ROOT" check-ignore -q --no-index -- "$new_rel/$tracked_name"; then
+        if GIT_LITERAL_PATHSPECS=0 git -C "$PROJECT_ROOT" check-ignore -q --no-index -- "$new_rel/$tracked_name"; then
           placeholder_busy="the dated destination is gitignored here"
           break
         fi
@@ -472,7 +476,7 @@ failed_paths=()
 for rel_path in ${bootstrap_paths[@]+"${bootstrap_paths[@]}"}; do
   if [[ -e "$PROJECT_ROOT/$rel_path" ]]; then
     # The adopter's own ignore rules win: an ignored file stays local.
-    if git -C "$PROJECT_ROOT" check-ignore -q --no-index -- "$rel_path" \
+    if GIT_LITERAL_PATHSPECS=0 git -C "$PROJECT_ROOT" check-ignore -q --no-index -- "$rel_path" \
        && ! git -C "$PROJECT_ROOT" ls-files --error-unmatch -- "$rel_path" >/dev/null 2>&1; then
       echo "       $rel_path is gitignored here; leaving it out of the commit."
       continue
@@ -505,8 +509,8 @@ if [[ "${#stage_errors[@]}" -gt 0 ]]; then
     echo "         $stage_error" >&2
   done
   echo "       Fix the cause, then stage those and commit bootstrap's files:" >&2
-  echo "         git add -A -- $(shell_quote "${failed_paths[@]}")" >&2
-  echo "         git commit --only -- $(shell_quote ${staged_paths[@]+"${staged_paths[@]}"} "${failed_paths[@]}")" >&2
+  echo "         git --literal-pathspecs add -A -- $(shell_quote "${failed_paths[@]}")" >&2
+  echo "         git --literal-pathspecs commit --only -- $(shell_quote ${staged_paths[@]+"${staged_paths[@]}"} "${failed_paths[@]}")" >&2
   exit 1
 fi
 if [[ "${#staged_paths[@]}" -eq 0 ]]; then
@@ -528,12 +532,12 @@ else
     else
       echo "       ERROR: 'git commit' failed (exit $?). Bootstrap changes remain STAGED." >&2
       echo "       Resolve the failure (often a commit hook) and commit manually:" >&2
-      echo "         git commit --only -- $(shell_quote "${staged_paths[@]}")" >&2
+      echo "         git --literal-pathspecs commit --only -- $(shell_quote "${staged_paths[@]}")" >&2
       exit 1
     fi
   else
     echo "       Skipped commit. Bootstrap's changes are staged; commit them with:"
-    echo "         git commit --only -- $(shell_quote "${staged_paths[@]}")"
+    echo "         git --literal-pathspecs commit --only -- $(shell_quote "${staged_paths[@]}")"
   fi
 fi
 
