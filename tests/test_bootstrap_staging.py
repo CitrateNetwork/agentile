@@ -360,6 +360,19 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
         self.assertFalse(outside.exists(), "bootstrap wrote through a symlink out of the checkout")
         self.assertNotIn(".agentile/coverage/baseline.json", self._committed())
 
+    def test_a_symlinked_sprint_md_is_never_written_through(self) -> None:
+        outside = self.tmp / "outside-sprint.md"
+        outside.write_text("status: template\nadopter's file\n")
+        sprint = self.proj / self.PLACEHOLDER / "SPRINT.md"
+        sprint.unlink()
+        sprint.symlink_to(outside)
+        _git(self.proj, "add", "-A", "--", self.PLACEHOLDER, env=self.env)
+        _git(self.proj, "commit", "-q", "--no-verify", "-m", "symlinked sprint", env=self.env)
+        r = self._run_bootstrap()
+        self._assert_rename_skipped(r)
+        self.assertEqual(outside.read_text(), "status: template\nadopter's file\n",
+                         "bootstrap rewrote a file outside the checkout")
+
 
 if __name__ == "__main__":
     unittest.main()

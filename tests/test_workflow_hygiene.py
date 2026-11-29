@@ -168,6 +168,11 @@ class SkeletonSuiteList(unittest.TestCase):
         listed = str(steps[0]["env"]["SKELETON_TESTS"]).split()
         here = Path(__file__).resolve().parent
         self.assertIn(Path(__file__).name, listed)
+        # The job keys on this marker, not on module names an adopter's own
+        # tests/ could share.
+        self.assertTrue((here / SUITE_MARKER).is_file(), f"tests/{SUITE_MARKER} is missing")
+        run = str(steps[0].get("run", ""))
+        self.assertIn(f"tests/{SUITE_MARKER}", run, "the self-tests step does not key on the marker")
         self.assertEqual([n for n in listed if not (here / n).is_file()], [])
         # In the pristine skeleton (bootstrap has not generated CONFIG.md),
         # every test module here is a skeleton module and must be listed. An
@@ -176,6 +181,8 @@ class SkeletonSuiteList(unittest.TestCase):
             present = sorted(p.name for p in here.glob("test_*.py"))
             self.assertEqual(sorted(listed), present, "SKELETON_TESTS and tests/ disagree")
 
+
+SUITE_MARKER = ".agentile-skeleton-suite"
 
 GUARD = '[[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]'
 
