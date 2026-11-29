@@ -207,9 +207,21 @@ record_path() { bootstrap_paths+=("$1"); }
 # A target is the adopter's when it exists on disk OR has an index entry
 # (staged, even if its working copy was removed): bootstrap never writes over
 # either.
+# A path committed in HEAD counts too: its absence is a deletion of theirs.
 target_present() {
   [[ -e "$PROJECT_ROOT/$1" ]] \
-    || git -C "$PROJECT_ROOT" ls-files --error-unmatch -- "$1" >/dev/null 2>&1
+    || git -C "$PROJECT_ROOT" ls-files --error-unmatch -- "$1" >/dev/null 2>&1 \
+    || git -C "$PROJECT_ROOT" cat-file -e "HEAD:$1" 2>/dev/null
+}
+
+# Shell-quote each argument, for the commands printed for the adopter to
+# paste (a file name may hold spaces or shell syntax).
+shell_quote() {
+  local out="" arg
+  for arg in "$@"; do
+    out+="$(printf '%q' "$arg") "
+  done
+  printf '%s' "${out% }"
 }
 
 # ---------------------------------------------------------------------
@@ -310,6 +322,10 @@ if [[ -d "$placeholder_dir" ]]; then
     placeholder_busy=""
     if [[ -n "$(git -C "$PROJECT_ROOT" status --porcelain --untracked-files=no -- "$old_rel")" ]]; then
       placeholder_busy="it has staged or uncommitted changes"
+    elif [[ -n "$(git -C "$PROJECT_ROOT" ls-files -- "$new_rel")" ]] \
+         || { git -C "$PROJECT_ROOT" rev-parse -q --verify HEAD >/dev/null 2>&1 \
+              && [[ -n "$(git -C "$PROJECT_ROOT" ls-tree -r --name-only HEAD -- "$new_rel")" ]]; }; then
+      placeholder_busy="the dated destination already has tracked or staged files"
     elif [[ "${#head_tracked[@]}" -gt 0 ]] \
          && [[ -n "$(git -C "$PROJECT_ROOT" ls-files --others -- "$old_rel")" ]]; then
       placeholder_busy="it holds files that are not part of the skeleton's commit"
@@ -489,8 +505,8 @@ if [[ "${#stage_errors[@]}" -gt 0 ]]; then
     echo "         $stage_error" >&2
   done
   echo "       Fix the cause, then stage those and commit bootstrap's files:" >&2
-  echo "         git add -A -- ${failed_paths[*]}" >&2
-  echo "         git commit --only -- ${staged_paths[*]+${staged_paths[*]} }${failed_paths[*]}" >&2
+  echo "         git add -A -- $(shell_quote "${failed_paths[@]}")" >&2
+  echo "         git commit --only -- $(shell_quote ${staged_paths[@]+"${staged_paths[@]}"} "${failed_paths[@]}")" >&2
   exit 1
 fi
 if [[ "${#staged_paths[@]}" -eq 0 ]]; then
@@ -512,12 +528,12 @@ else
     else
       echo "       ERROR: 'git commit' failed (exit $?). Bootstrap changes remain STAGED." >&2
       echo "       Resolve the failure (often a commit hook) and commit manually:" >&2
-      echo "         git commit --only -- ${staged_paths[*]}" >&2
+      echo "         git commit --only -- $(shell_quote "${staged_paths[@]}")" >&2
       exit 1
     fi
   else
     echo "       Skipped commit. Bootstrap's changes are staged; commit them with:"
-    echo "         git commit --only -- ${staged_paths[*]}"
+    echo "         git commit --only -- $(shell_quote "${staged_paths[@]}")"
   fi
 fi
 

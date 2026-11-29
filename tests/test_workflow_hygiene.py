@@ -59,7 +59,7 @@ def unsafe_run_expressions(doc: dict) -> list:
     bad = []
     for name, job in _jobs(doc):
         for step in _steps(job):
-            for expr in re.findall(r"\$\{\{(.*?)\}\}", str(step.get("run", ""))):
+            for expr in re.findall(r"\$\{\{(.*?)\}\}", str(step.get("run", "")), re.S):
                 if not SAFE_EXPR.match(expr):
                     bad.append(f"{name}: ${{{{{expr}}}}}")
     return bad

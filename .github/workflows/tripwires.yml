@@ -80,6 +80,18 @@ jobs:
             echo "no skeleton regression tests present; nothing to run"
             exit 0
           fi
+          # Part of the suite is here, so all of it must be: a renamed or
+          # unlisted module (the hygiene checks included) fails, not skips.
+          for t in $SKELETON_TESTS; do
+            if [ ! -f "tests/$t" ]; then
+              echo "skeleton test tests/$t is listed but missing" >&2
+              exit 1
+            fi
+          done
+          case " $SKELETON_TESTS " in
+            *" test_workflow_hygiene.py "*) ;;
+            *) echo "SKELETON_TESTS must list test_workflow_hygiene.py" >&2; exit 1 ;;
+          esac
           # The workflow hygiene tests parse the workflows as YAML.
           python -m pip install "pyyaml==6.0.3"
           for t in "${present[@]}"; do
