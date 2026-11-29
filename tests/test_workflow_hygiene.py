@@ -4,7 +4,9 @@
   allowlist of values that cannot carry shell syntax (event name, SHAs, PR
   number). Inputs, titles, bodies, branch names and step outputs must reach
   the shell through ``env:``.
-* Every ``uses:`` line, including the common ``- uses:`` list form, is pinned
+* Workflows (``*.yml`` and ``*.yaml``) are parsed as YAML, so quoted keys and
+  flow-style steps are scanned like any other.
+* Every ``uses:`` (job-level reusable workflows and steps) is pinned
   to a full commit SHA (actions) or a fixed version (docker images), and
   never to an abandoned or ``latest`` ref.
 * Every claim-grade step that consumes ``$PR_NUMBER`` validates it first.
@@ -16,6 +18,8 @@ import re
 import unittest
 from pathlib import Path
 
+import yaml  # installed by the tripwires self-tests job (pinned)
+
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 
 SAFE_EXPR = re.compile(
@@ -26,69 +30,92 @@ SAFE_EXPR = re.compile(
 )
 
 
-def run_bodies(text: str):
-    """Yield (lineno, line) for every line inside a run: body."""
-    lines = text.splitlines()
-    in_run, run_indent = False, 0
-    for n, line in enumerate(lines, 1):
-        if line.lstrip().startswith("#"):
+def workflow_files(directory: Path) -> list:
+    """Every file GitHub Actions treats as a workflow (.yml and .yaml)."""
+    return sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])
+
+
+def load_workflow(text: str) -> dict:
+    doc = yaml.safe_load(text)
+    if not isinstance(doc, dict):
+        raise AssertionError("workflow is not a mapping")
+    return doc
+
+
+def _jobs(doc: dict):
+    for name, job in (doc.get("jobs") or {}).items():
+        if isinstance(job, dict):
+            yield name, job
+
+
+def _steps(job: dict):
+    for step in job.get("steps") or []:
+        if isinstance(step, dict):
+            yield step
+
+
+def unsafe_run_expressions(doc: dict) -> list:
+    """Every ${{ }} in a parsed run: value that is not allowlisted."""
+    bad = []
+    for name, job in _jobs(doc):
+        for step in _steps(job):
+            for expr in re.findall(r"\$\{\{(.*?)\}\}", str(step.get("run", ""))):
+                if not SAFE_EXPR.match(expr):
+                    bad.append(f"{name}: ${{{{{expr}}}}}")
+    return bad
+
+
+def unpinned_refs(doc: dict) -> list:
+    """Every job-level and step-level uses: not pinned to a commit SHA (or,
+    for docker://, a fixed version or digest), plus abandoned/latest refs."""
+    refs = []
+    for _, job in _jobs(doc):
+        if "uses" in job:
+            refs.append(job["uses"])
+        refs.extend(step["uses"] for step in _steps(job) if "uses" in step)
+    bad = []
+    for ref in refs:
+        ref = str(ref)
+        if ref.startswith("./"):
             continue
-        ind = len(line) - len(line.lstrip())
-        if in_run:
-            if line.strip() and ind <= run_indent:
-                in_run = False
-            else:
-                yield n, line
-                continue
-        m = re.match(r"^(\s*)(- )?run:\s*(.*)$", line)
-        if m:
-            rest = m.group(3)
-            if rest.startswith(("|", ">")):
-                in_run, run_indent = True, len(m.group(1)) + (2 if m.group(2) else 0)
-            else:
-                yield n, rest
+        if "returntocorp" in ref or ref.endswith((":latest", "@latest")):
+            bad.append(ref)
+        elif ref.startswith("docker://"):
+            if not re.search(r"(:\d+\.\d+\.\d+|@sha256:[0-9a-f]{64})$", ref):
+                bad.append(ref)
+        elif not re.search(r"@[0-9a-f]{40}$", ref):
+            bad.append(ref)
+    return bad
 
 
 class RunBodyExpressions(unittest.TestCase):
     def test_only_allowlisted_expressions_reach_a_shell(self) -> None:
         bad = []
-        for wf in sorted(WORKFLOWS.glob("*.yml")):
-            for n, line in run_bodies(wf.read_text(encoding="utf-8")):
-                for expr in re.findall(r"\$\{\{(.*?)\}\}", line):
-                    if not SAFE_EXPR.match(expr):
-                        bad.append(f"{wf.name}:{n}: ${{{{{expr}}}}}")
+        for wf in workflow_files(WORKFLOWS):
+            doc = load_workflow(wf.read_text(encoding="utf-8"))
+            bad += [f"{wf.name}: {b}" for b in unsafe_run_expressions(doc)]
         self.assertEqual(bad, [], "route these through env: instead")
 
     def test_detector_sees_a_dispatch_input_in_run(self) -> None:
         sample = (
+            "jobs:\n"
+            "  a:\n"
             "    steps:\n"
             "      - name: x\n"
             "        run: |\n"
             "          ./grade.py --pr \"${{ github.event.inputs.pr }}\"\n"
         )
-        exprs = [e for _, l in run_bodies(sample) for e in re.findall(r"\$\{\{(.*?)\}\}", l)]
-        self.assertEqual(len(exprs), 1)
-        self.assertFalse(SAFE_EXPR.match(exprs[0]))
+        self.assertEqual(len(unsafe_run_expressions(load_workflow(sample))), 1)
 
 
 class ActionRefs(unittest.TestCase):
     def test_every_uses_line_is_pinned(self) -> None:
         bad = []
-        for wf in sorted(WORKFLOWS.glob("*.yml")):
-            for n, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), 1):
-                m = re.match(r"^\s*(?:- )?uses:\s*([^\s#]+)", line)
-                if not m:
-                    continue
-                ref = m.group(1)
-                if ref.startswith("./"):
-                    continue
-                if "returntocorp" in ref or ref.endswith((":latest", "@latest")):
-                    bad.append(f"{wf.name}:{n}: {ref}")
-                elif ref.startswith("docker://"):
-                    if not re.search(r"(:\d+\.\d+\.\d+|@sha256:[0-9a-f]{64})$", ref):
-                        bad.append(f"{wf.name}:{n}: {ref}")
-                elif not re.search(r"@[0-9a-f]{40}$", ref):
-                    bad.append(f"{wf.name}:{n}: {ref}")
+        files = workflow_files(WORKFLOWS)
+        self.assertTrue(files, "no workflows found")
+        for wf in files:
+            doc = load_workflow(wf.read_text(encoding="utf-8"))
+            bad += [f"{wf.name}: {r}" for r in unpinned_refs(doc)]
         self.assertEqual(bad, [])
 
 

@@ -272,10 +272,10 @@ else
   echo "[4/9] No .claude/CLAUDE.md.template found; skipping."
 fi
 
-# Also seed .claude/settings.json from template (gitignored target).
+# Also seed .claude/settings.json from template. It is local configuration
+# (gitignored in the skeleton) and is never staged or committed by bootstrap.
 if [[ ! -f "$PROJECT_ROOT/.claude/settings.json" ]] && [[ -f "$PROJECT_ROOT/.claude/settings.json.template" ]]; then
   cp "$PROJECT_ROOT/.claude/settings.json.template" "$PROJECT_ROOT/.claude/settings.json"
-  record_path ".claude/settings.json"
   echo "       Seeded .claude/settings.json from template (gitignored)."
 fi
 
@@ -288,6 +288,15 @@ if [[ -d "$placeholder_dir" ]]; then
   new_dir="$AGENTILE/sprints/active/${DAY_ZERO_DATE}-sprint-0-bootstrap"
   if [[ ! -e "$new_dir" ]]; then
     echo "[5/9] Renaming Sprint 0 placeholder to ${DAY_ZERO_DATE}-sprint-0-bootstrap ..."
+    old_rel=".agentile/sprints/active/YYYY-XX-XX-sprint-0-bootstrap"
+    new_rel=".agentile/sprints/active/${DAY_ZERO_DATE}-sprint-0-bootstrap"
+    # The tracked files the rename moves (old and new path of each). The
+    # directory moves on disk as a whole, but only these belong in the
+    # commit: a note the adopter kept beside SPRINT.md stays theirs.
+    renamed_tracked=()
+    while IFS= read -r tracked_path; do
+      [[ -n "$tracked_path" ]] && renamed_tracked+=("${tracked_path#"$old_rel"/}")
+    done < <(git -C "$PROJECT_ROOT" ls-files -- "$old_rel")
     git -C "$PROJECT_ROOT" mv \
       ".agentile/sprints/active/YYYY-XX-XX-sprint-0-bootstrap" \
       ".agentile/sprints/active/${DAY_ZERO_DATE}-sprint-0-bootstrap" 2>/dev/null \
@@ -299,9 +308,13 @@ if [[ -d "$placeholder_dir" ]]; then
       sed -i.bak "s/| \*\*Start Date\*\* | YYYY-MM-DD |/| **Start Date** | ${DAY_ZERO_DATE} |/" "$sprint_md"
       rm -f "$sprint_md.bak"
     fi
-    record_path ".agentile/sprints/active/${DAY_ZERO_DATE}-sprint-0-bootstrap"
-    # The placeholder's removal (covers the plain-mv fallback).
-    record_path ".agentile/sprints/active/YYYY-XX-XX-sprint-0-bootstrap"
+    if [[ "${#renamed_tracked[@]}" -eq 0 ]]; then
+      renamed_tracked=("SPRINT.md")  # untracked placeholder (plain-mv fallback)
+    fi
+    for tracked_name in "${renamed_tracked[@]}"; do
+      record_path "$old_rel/$tracked_name"
+      record_path "$new_rel/$tracked_name"
+    done
   fi
 else
   echo "[5/9] No Sprint 0 placeholder to rename."
@@ -391,8 +404,8 @@ fi
 
 if [[ -x "$PROJECT_ROOT/scripts/index/build_agentile_index.py" ]]; then
   echo "[8/9] Building .agentile/INDEX/ ..."
+  # The index is regenerable and gitignored; it is not part of the commit.
   "$PROJECT_ROOT/scripts/index/build_agentile_index.py" >/dev/null
-  record_path ".agentile/INDEX"
   echo "       Done. See .agentile/INDEX/INDEX_CHRONOLOGICAL.md."
 else
   echo "[8/9] Indexer not found; skipping."
@@ -407,20 +420,48 @@ echo "[9/9] Staging bootstrap changes ..."
 # stage the adopter's whole tree, and never commit their index: anything they
 # staged before running bootstrap stays staged and out of this commit.
 staged_paths=()
+stage_errors=()
+failed_paths=()
 for rel_path in ${bootstrap_paths[@]+"${bootstrap_paths[@]}"}; do
-  # `git add -A -- <path>` also records a deletion (the Sprint 0 placeholder).
-  # An ignored path (e.g. the regenerable .agentile/INDEX/*) adds nothing.
-  # A path `git mv` already removed matches nothing on disk, so add fails;
-  # its staged deletion still belongs in the commit.
-  if ! git -C "$PROJECT_ROOT" add -A -- "$rel_path" 2>/dev/null; then
-    if [[ -e "$PROJECT_ROOT/$rel_path" ]] && ! git -C "$PROJECT_ROOT" check-ignore -q -- "$rel_path"; then
-      echo "       WARNING: could not stage $rel_path" >&2
+  if [[ -e "$PROJECT_ROOT/$rel_path" ]]; then
+    # The adopter's own ignore rules win: an ignored file stays local.
+    if git -C "$PROJECT_ROOT" check-ignore -q --no-index -- "$rel_path" \
+       && ! git -C "$PROJECT_ROOT" ls-files --error-unmatch -- "$rel_path" >/dev/null 2>&1; then
+      echo "       $rel_path is gitignored here; leaving it out of the commit."
+      continue
+    fi
+    # Any other failure (a clean filter, a lock) stops the commit: a partial
+    # bootstrap commit followed by a rerun that skips the now-existing file
+    # would never add it.
+    if ! git_err="$(git -C "$PROJECT_ROOT" add -- "$rel_path" 2>&1)"; then
+      stage_errors+=("$rel_path: ${git_err##*$'\n'}")
+      failed_paths+=("$rel_path")
+      continue
+    fi
+  elif ! git -C "$PROJECT_ROOT" ls-files --error-unmatch -- "$rel_path" >/dev/null 2>&1; then
+    # Gone from disk and from the index: a removal `git mv` already staged
+    # (the Sprint 0 placeholder). Nothing to add; the check below finds it.
+    :
+  else
+    if ! git -C "$PROJECT_ROOT" rm -q --cached -- "$rel_path" >/dev/null 2>&1; then
+      stage_errors+=("$rel_path: could not stage its removal")
+      failed_paths+=("$rel_path")
     fi
   fi
   if [[ -n "$(git -C "$PROJECT_ROOT" diff --cached --name-only -- "$rel_path")" ]]; then
     staged_paths+=("$rel_path")
   fi
 done
+if [[ "${#stage_errors[@]}" -gt 0 ]]; then
+  echo "       ERROR: could not stage files bootstrap wrote; nothing was committed:" >&2
+  for stage_error in "${stage_errors[@]}"; do
+    echo "         $stage_error" >&2
+  done
+  echo "       Fix the cause, then stage those and commit bootstrap's files:" >&2
+  echo "         git add -A -- ${failed_paths[*]}" >&2
+  echo "         git commit --only -- ${staged_paths[*]+${staged_paths[*]} }${failed_paths[*]}" >&2
+  exit 1
+fi
 if [[ "${#staged_paths[@]}" -eq 0 ]]; then
   echo "       Nothing to commit."
 else
