@@ -56,6 +56,21 @@ cp /path/to/agentile-clone/bootstrap.sh .
 cp /path/to/agentile-clone/.gitignore   ./.gitignore.agentile   # don't clobber yours; merge by hand
 ```
 
+Bootstrap commits only the files it generates, so commit the copied
+framework yourself. First merge `.gitignore.agentile` into your
+`.gitignore` (at least `.claude/settings.json`, which bootstrap seeds as
+local configuration). Then stage and commit the copied paths by name, which
+leaves anything else you had staged alone:
+
+```bash
+git status --short -- .gitignore .agentile .claude scripts .github bootstrap.sh   # review first
+git add -- .gitignore .agentile .claude scripts .github bootstrap.sh
+git commit --only -m "chore: add the agentile framework" -- .gitignore .agentile .claude scripts .github bootstrap.sh
+```
+
+If those directories (or `.gitignore`) already held changes of your own,
+name the copied files instead, and commit your `.gitignore` merge on its own.
+
 ### Option C: git subtree
 
 For projects that want to track upstream skeleton updates:
@@ -88,15 +103,18 @@ It then:
 1. Fills in `.agentile/CONFIG.md` from the template
 2. Fills in `.agentile/PRODUCT_SPEC.md` from the template
 3. Generates `CLAUDE.md` from `.claude/CLAUDE.md.template`
-4. Seeds `.claude/settings.json` from its template (gitignored)
+4. Seeds `.claude/settings.json` from its template (gitignored, never committed)
 5. Renames the Sprint 0 placeholder folder to today's date and
    flips its frontmatter `status: template` → `status: active`
 6. Seeds `.agentile/coverage/BASELINE.md` and
    `.agentile/coverage/baseline.json`
 7. Asks whether to install git hooks (default: yes)
 8. Runs the indexer to populate `.agentile/INDEX/`
-9. Stages and (with confirmation) commits everything as
-   `chore: bootstrap from agentile-skeleton vX.Y.Z`
+9. Stages and (with confirmation) commits only the files this run wrote
+   (`git commit --only`), as `chore: bootstrap from agentile-skeleton vX.Y.Z`.
+   Files that already existed, the regenerable index, `.claude/settings.json`,
+   anything else in your tree, and anything you had already staged stay out
+   of that commit.
 
 For non-interactive automation:
 

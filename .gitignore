@@ -34,5 +34,7 @@ scripts/eval/baselines/*.json
 .env.*
 !.env.example
 
-# Local Claude Code overrides
+# Local Claude Code settings: seeded by bootstrap.sh from
+# .claude/settings.json.template, never committed.
+.claude/settings.json
 .claude/settings.local.json
