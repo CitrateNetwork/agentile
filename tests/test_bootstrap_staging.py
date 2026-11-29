@@ -392,6 +392,43 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
         self.assertEqual((outside / "YYYY-XX-XX-sprint-0-bootstrap/SPRINT.md").read_text(), sprint_before)
         self.assertFalse((self.proj / ".agentile/CONFIG.md").exists(), "bootstrap wrote files before refusing")
 
+    def test_an_assume_unchanged_sprint_md_is_not_committed(self) -> None:
+        rel = f"{self.PLACEHOLDER}/SPRINT.md"
+        _git(self.proj, "update-index", "--assume-unchanged", "--", rel, env=self.env)
+        with (self.proj / rel).open("a") as fh:
+            fh.write("private notes\n")
+        r = self._run_bootstrap()
+        self._assert_rename_skipped(r)
+        self.assertNotIn("private notes", _git(self.proj, "show", f"HEAD:{rel}", env=self.env))
+
+    def test_a_hard_linked_sprint_md_is_not_rewritten_outside(self) -> None:
+        rel = f"{self.PLACEHOLDER}/SPRINT.md"
+        outside = self.tmp / "outside-hardlink.md"
+        os.link(self.proj / rel, outside)
+        before = outside.read_text()
+        r = self._run_bootstrap()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(outside.read_text(), before, "a hard-linked file outside the checkout was rewritten")
+
+    def test_a_symlinked_index_directory_stops_bootstrap(self) -> None:
+        outside = self.tmp / "outside-index"
+        outside.mkdir()
+        (outside / "INDEX_RAW.tsv").write_text("keep\n")
+        index = self.proj / ".agentile/INDEX"
+        shutil.rmtree(index)
+        index.symlink_to(outside)
+        r = self._run_bootstrap()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual((outside / "INDEX_RAW.tsv").read_text(), "keep\n", "indexer wrote outside")
+
+    def test_a_dangling_settings_symlink_is_left_alone(self) -> None:
+        outside = self.tmp / "outside-settings.json"
+        link = self.proj / ".claude/settings.json"
+        link.symlink_to(outside)
+        r = self._run_bootstrap()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(outside.exists(), "settings were written through a symlink")
+
 
 if __name__ == "__main__":
     unittest.main()
