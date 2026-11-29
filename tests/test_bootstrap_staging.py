@@ -320,6 +320,26 @@ class BootstrapStagesOnlyGeneratedFiles(unittest.TestCase):
         for line in printed:
             self.assertTrue(line.startswith("git --literal-pathspecs "), line)
 
+    def test_commit_hooks_still_see_their_globs(self) -> None:
+        # Bootstrap's literal paths must not leak into hooks: the Rule-12
+        # frontmatter hook selects files with a glob pathspec, and a commit
+        # of a frontmatter-less .agentile doc must still be refused.
+        tpl = self.proj / ".agentile/coverage/BASELINE.md.template"
+        text = tpl.read_text()
+        tpl.write_text(text.split("---\n", 2)[2])
+        _git(self.proj, "add", "--", str(tpl.relative_to(self.proj)), env=self.env)
+        _git(self.proj, "commit", "-q", "--no-verify", "-m", "no frontmatter", env=self.env)
+        hooks = Path(_git(self.proj, "rev-parse", "--git-path", "hooks", env=self.env).strip())
+        hooks = hooks if hooks.is_absolute() else self.proj / hooks
+        hooks.mkdir(parents=True, exist_ok=True)
+        hook = hooks / "pre-commit"
+        hook.write_text('#!/usr/bin/env bash\nexec "$(git rev-parse --show-toplevel)/.claude/hooks/pre-commit-frontmatter.sh" "$@"\n')
+        hook.chmod(0o755)
+        head = _git(self.proj, "rev-parse", "HEAD", env=self.env).strip()
+        r = self._run_bootstrap()
+        self.assertNotEqual(r.returncode, 0, "the frontmatter hook did not block the commit")
+        self.assertEqual(_git(self.proj, "rev-parse", "HEAD", env=self.env).strip(), head)
+
 
 if __name__ == "__main__":
     unittest.main()
